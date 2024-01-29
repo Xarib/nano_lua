@@ -1,10 +1,10 @@
 use phf::phf_set;
 
-static TOKEN_CHAR: phf::Set<&'static str> = phf_set! {
-    "+", "-", "*", "/", "%", "^", "#",
-    "&", "~", "|", "<", ">", "=",
-    "(", ")", "{", "}", "[", "]",
-    ";", ":", ",", ".",
+static TOKEN_CHAR: phf::Set<char> = phf_set! {
+    '+', '-', '*', '/', '%', '^', '#',
+    '&', '~', '|', '<', '>', '=',
+    '(', ')', '{', '}', '[', ']',
+    ';', ':', ',', '.',
 };
 
 #[derive(Debug)]
@@ -14,6 +14,8 @@ pub struct Token<'input> {
     pos: usize,
 }
 
+// TO FUTURE ME: When proj is working and if possible. Create a Iterator to avoid creating a Vec. The size cannot be known at compile.
+// DO perf test, this may not be faster.
 pub fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::<Token>::new();
 
@@ -23,11 +25,8 @@ pub fn tokenize(input: &str) -> Vec<Token> {
     let mut line_start: usize = 0;
     let mut input_pos: usize = 0;
 
-    let mut is_token: bool = false;
-    while input_pos < input.len() {
-        let current_char = &input[input_pos..input_pos + 1];
-
-        if current_char.chars().next().unwrap().is_whitespace() {
+    for current_char in input.chars() {
+        if current_char.is_whitespace() {
             if token_start < input_pos {
                 tokens.push(Token {
                     value: &input[token_start..input_pos],
@@ -37,7 +36,7 @@ pub fn tokenize(input: &str) -> Vec<Token> {
             }
 
             token_start = input_pos + 1;
-        } else if !is_token && TOKEN_CHAR.contains(current_char) {
+        } else if TOKEN_CHAR.contains(&current_char) {
             if token_start < input_pos {
                 tokens.push(Token {
                     value: &input[token_start..input_pos],
@@ -46,22 +45,16 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 });
             }
 
-            token_start = input_pos;
-            is_token = true;
-        } else if is_token && !TOKEN_CHAR.contains(current_char) {
-            if token_start < input_pos {
-                tokens.push(Token {
-                    value: &input[token_start..input_pos],
-                    line,
-                    pos: token_start - line_start + 1,
-                });
-            }
+            tokens.push(Token {
+                value: &input[input_pos..input_pos + 1],
+                line,
+                pos: input_pos - line_start + 1,
+            });
 
-            token_start = input_pos;
-            is_token = false;
-        }
+            token_start = input_pos + 1;
+        } 
 
-        if current_char == "\n" {
+        if current_char == '\n' {
             line += 1;
             line_start = input_pos + 1;
         }
@@ -170,7 +163,7 @@ mod tests {
         let tokens = tokenize(input);
         let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
 
-        let expected = ["+++"];
+        let expected = ["+", "+", "+"];
         assert_eq!(expected.len(), tokens.len());
         assert!(sequence_equal(&expected, &token_str));
     }
@@ -182,7 +175,7 @@ mod tests {
         let tokens = tokenize(input);
         let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
 
-        let expected = ["a", "==", "b"];
+        let expected = ["a", "=", "=", "b"];
         assert_eq!(expected.len(), tokens.len());
         assert!(sequence_equal(&expected, &token_str));
     }
@@ -194,7 +187,7 @@ mod tests {
         let tokens = tokenize(input);
         let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
 
-        let expected = ["a", "=="];
+        let expected = ["a", "=", "="];
         assert_eq!(expected.len(), tokens.len());
         assert!(sequence_equal(&expected, &token_str));
     }
@@ -206,25 +199,13 @@ mod tests {
         let tokens = tokenize(input);
         let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
 
-        let expected = ["==", "b"];
+        let expected = ["=", "=", "b"];
         assert_eq!(expected.len(), tokens.len());
         assert!(sequence_equal(&expected, &token_str));
     }
 
     #[test]
     fn tokenize_reserved_token_chars_brackets() {
-        let input = "[a]";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["[", "a", "]"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_token_brackets() {
         let input = "[a]";
 
         let tokens = tokenize(input);
@@ -260,6 +241,7 @@ mod tests {
     ";
 
         let tokens = tokenize(input);
+        println!("{:?}", tokens);
         let token_lines = tokens.iter().map(|t| t.pos).collect::<Vec<_>>();
 
         let expected = [3, 9, 4, 9, 10];
