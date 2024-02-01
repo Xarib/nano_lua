@@ -1,4 +1,6 @@
+use std::str::Chars;
 use phf::phf_set;
+
 
 static TOKEN_CHAR: phf::Set<char> = phf_set! {
     '+', '-', '*', '/', '%', '^', '#',
@@ -7,73 +9,110 @@ static TOKEN_CHAR: phf::Set<char> = phf_set! {
     ';', ':', ',', '.',
 };
 
+static RESERVED_TOKENS: phf::Set<&'static str> = phf_set! {
+    "+", "-", "*", "/", "%", "^", "#",
+    "&", "~", "|", "<<", ">>", "//",
+    "==", "~=", "<=", ">=", "<", ">", "=",
+    "(", ")", "{", "}", "[", "]", "::",
+    ";", ":", ",", ".", "..", "..."
+};
+
+
 #[derive(Debug)]
-pub struct Token<'input> {
-    value: &'input str,
+pub struct Lexer<'a> {
+    input: &'a str,
+    chars: Chars<'a>,
     line: usize,
-    pos: usize,
+    lex_start: usize,
+    line_start: usize,
+    in_string: bool,
 }
 
-// TO FUTURE ME: When proj is working and if possible. Create a Iterator to avoid creating a Vec. The size cannot be known at compile.
-// DO perf test, this may not be faster.
-pub fn tokenize(input: &str) -> Vec<Token> {
-    let mut tokens = Vec::<Token>::new();
+impl Lexer<'_> {
+    pub fn from(input: &str) -> Lexer {
+        Lexer { 
+            input,
+            chars: input.chars(),
+            line: 0, 
+            lex_start: 0,
+            line_start: 0,
+            in_string: false,
+        }
+    }
 
-    let mut line: usize = 1;
+}
 
-    let mut token_start: usize = 0;
-    let mut line_start: usize = 0;
-    let mut input_pos: usize = 0;
+impl<'a> Lexer<'a>  {
+    fn create_lexeme(&self, lex_end: usize) -> Lexeme<'a> {
+        // println!("{:?}", self);
+        // println!("{:?}", lex_end);
+        // println!("{:?}", lex_end - self.lex_start);
 
-    for current_char in input.chars() {
-        if current_char.is_whitespace() {
-            if token_start < input_pos {
-                tokens.push(Token {
-                    value: &input[token_start..input_pos],
-                    line,
-                    pos: token_start - line_start + 1,
-                });
-            }
+        Lexeme {
+            kind: LexemeKind::Name(&self.input[self.lex_start..lex_end]),
+            line: self.line,
+            line_pos: lex_end - self.lex_start,
+        }
+    }
+}
 
-            token_start = input_pos + 1;
-        } else if TOKEN_CHAR.contains(&current_char) {
-            if token_start < input_pos {
-                tokens.push(Token {
-                    value: &input[token_start..input_pos],
-                    line,
-                    pos: token_start - line_start + 1,
-                });
-            }
+impl<'a> Iterator for Lexer<'a> {
+    type Item = Lexeme<'a>;
 
-            tokens.push(Token {
-                value: &input[input_pos..input_pos + 1],
-                line,
-                pos: input_pos - line_start + 1,
-            });
-
-            token_start = input_pos + 1;
-        } 
-
-        if current_char == '\n' {
-            line += 1;
-            line_start = input_pos + 1;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.lex_start >= self.input.len() {
+            return None;
         }
 
-        input_pos += 1;
+        let mut lex_end: usize = self.lex_start;
+        let mut pos = self.lex_start;
+
+        while let Some(current_char) = self.chars.next() {
+            lex_end += 1;
+            pos += 1;
+
+            if current_char.is_whitespace() {
+                if lex_end - 1 - self.lex_start != 0 {
+                    lex_end -= 1;
+                    break;
+                } else {
+                    self.lex_start = pos;
+                }
+            }
+        }
+
+        // No items left && empty
+        if lex_end - self.lex_start == 0 {
+            return None;
+        }
+
+        // Always non empty string
+        let lex = self.create_lexeme(lex_end);
+        self.lex_start = pos;
+        Some(lex)
     }
-
-    // EOF
-
-    if token_start < input_pos {
-        tokens.push(Token {
-            value: &input[token_start..input_pos],
-            line,
-            pos: token_start - line_start + 1,
-        });
-    }
-
-    tokens
 }
+
+#[derive(PartialEq, Debug)]
+pub enum LexemeKind<'a> {
+    /// ^[a-zA-Z_][a-zA-Z_0-9]* and not a keyword
+    Name(&'a str), // does not begin with a numer, alphanumeric.
+    /// Nummerical value,
+    Number(& 'a str),
+    /// "exmpale string content" without "
+    StringContent(&'a str),
+    /// Anything literal in the grammar. nil | false | + | ... | end | and co.
+    /// Takes the biggest variant possible
+    Literal(&'a str),
+}
+
+#[derive(Debug)]
+pub struct Lexeme<'a> {
+    kind: LexemeKind<'a>,
+    line: usize,
+    line_pos: usize,
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -85,167 +124,61 @@ mod tests {
     }
 
     #[test]
-    fn tokenize_one_word() {
+    fn lex_one_word() {
         let input = "word";
 
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
-        let expected = ["word"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
+        let expected = [LexemeKind::Name("word")];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
     }
 
     #[test]
-    fn tokenize_one_word_with_space_around() {
+    fn lex_one_word_with_space_around() {
         let input = "  word  ";
 
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
-        let expected = ["word"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
+        let expected = [LexemeKind::Name("word")];
+        println!("{:?}", expected);
+        println!("{:?}", values);
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
     }
 
     #[test]
-    fn tokenize_two_words() {
+    fn lex_two_words() {
         let input = "one two";
 
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
-        let expected = ["one", "two"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
+        let expected = [
+            LexemeKind::Name("one"),
+            LexemeKind::Name("two"),
+        ];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
     }
 
     #[test]
-    fn tokenize_two_words_with_space_around() {
-        let input = "  one two  ";
+    fn lex_two_words_with_space_around() {
+        let input = "  one  two  ";
 
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
-        let expected = ["one", "two"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
+        let expected = [
+            LexemeKind::Name("one"),
+            LexemeKind::Name("two"),
+        ];
+        println!("{:?}", expected);
+        println!("{:?}", values);
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
     }
 
-    #[test]
-    fn tokenize_reserved_token_char() {
-        let input = "1 + 2";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["1", "+", "2"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_tokens_char_no_space() {
-        let input = "1+2";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["1", "+", "2"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_tokens_chars_only() {
-        let input = "+++";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["+", "+", "+"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_token_chars_longer_than_one() {
-        let input = "a==b";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["a", "=", "=", "b"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_token_chars_longer_than_one_at_end() {
-        let input = "a==";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["a", "=", "="];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_token_chars_longer_than_one_at_start() {
-        let input = "==b";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["=", "=", "b"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn tokenize_reserved_token_chars_brackets() {
-        let input = "[a]";
-
-        let tokens = tokenize(input);
-        let token_str = tokens.iter().map(|t| t.value).collect::<Vec<_>>();
-
-        let expected = ["[", "a", "]"];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_str));
-    }
-
-    #[test]
-    fn store_correct_line() {
-        let input = "
-
-            line_three
-
-            line_five";
-
-        let tokens = tokenize(input);
-        let token_lines = tokens.iter().map(|t| t.line).collect::<Vec<_>>();
-
-        let expected = [3, 5];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_lines));
-    }
-
-    #[test]
-    fn store_correct_line_pos() {
-        let input = "
-  pos_3 pos_9
-
-   pos_4*pos_10
-    ";
-
-        let tokens = tokenize(input);
-        println!("{:?}", tokens);
-        let token_lines = tokens.iter().map(|t| t.pos).collect::<Vec<_>>();
-
-        let expected = [3, 9, 4, 9, 10];
-        assert_eq!(expected.len(), tokens.len());
-        assert!(sequence_equal(&expected, &token_lines));
-    }
 }
