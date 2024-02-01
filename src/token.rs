@@ -22,10 +22,11 @@ static RESERVED_TOKENS: phf::Set<&'static str> = phf_set! {
 pub struct Lexer<'a> {
     input: &'a str,
     chars: Chars<'a>,
-    line: usize,
     lex_start: usize,
+    lex_size: usize,
+    token_mode: bool,
+    line: usize,
     line_start: usize,
-    in_string: bool,
 }
 
 impl Lexer<'_> {
@@ -33,26 +34,27 @@ impl Lexer<'_> {
         Lexer { 
             input,
             chars: input.chars(),
-            line: 0, 
             lex_start: 0,
+            lex_size: 0,
+            token_mode: false,
+            line: 0, 
             line_start: 0,
-            in_string: false,
         }
     }
 
 }
 
 impl<'a> Lexer<'a>  {
-    fn create_lexeme(&self, lex_end: usize) -> Lexeme<'a> {
-        // println!("{:?}", self);
-        // println!("{:?}", lex_end);
-        // println!("{:?}", lex_end - self.lex_start);
-
+    fn create_lexeme(&self) -> Lexeme<'a> {
         Lexeme {
-            kind: LexemeKind::Name(&self.input[self.lex_start..lex_end]),
+            kind: LexemeKind::Name(self.get_val()),
             line: self.line,
-            line_pos: lex_end - self.lex_start,
+            line_pos: self.lex_start - self.line_start,
         }
+    }
+
+    fn get_val(&self) -> &'a str {
+        &self.input[self.lex_start..self.lex_start + self.lex_size]
     }
 }
 
@@ -64,31 +66,53 @@ impl<'a> Iterator for Lexer<'a> {
             return None;
         }
 
-        let mut lex_end: usize = self.lex_start;
-        let mut pos = self.lex_start;
+        let mut lex_start_offset: usize = 0;
+        let mut lex_new_init_size: usize = 1;
 
+        // DO NOT early return in this loop.
+        // Break out of the loop depending on the current char and state and create a lexemen with the 
+        // preceeding text when it makes sense.
         while let Some(current_char) = self.chars.next() {
-            lex_end += 1;
-            pos += 1;
+            println!("'{}'|'{}'", self.get_val(), current_char);
 
             if current_char.is_whitespace() {
-                if lex_end - 1 - self.lex_start != 0 {
-                    lex_end -= 1;
+                self.token_mode = false;
+
+                if self.lex_size != 0 {
+                    lex_start_offset = 1;
+                    lex_new_init_size = 0;
                     break;
                 } else {
-                    self.lex_start = pos;
+                    self.lex_start += 1;
+                    continue;
                 }
+            } else if !self.token_mode && TOKEN_CHAR.contains(&current_char) {
+                self.token_mode = true;
+
+                if self.lex_size != 0 {
+                    break;
+                }
+            } else if self.token_mode && !TOKEN_CHAR.contains(&current_char) {
+                self.token_mode = false;
+                break;
             }
+
+            self.lex_size += 1;
         }
 
         // No items left && empty
-        if lex_end - self.lex_start == 0 {
+        if self.lex_size == 0 {
             return None;
         }
 
+        println!("Create: '{}'", self.get_val());
+
         // Always non empty string
-        let lex = self.create_lexeme(lex_end);
-        self.lex_start = pos;
+        let lex = self.create_lexeme();
+        self.lex_start += self.lex_size + lex_start_offset;
+        self.lex_size = lex_new_init_size;
+
+        println!("Next start: '{}'", self.lex_start);
         Some(lex)
     }
 }
@@ -96,9 +120,10 @@ impl<'a> Iterator for Lexer<'a> {
 #[derive(PartialEq, Debug)]
 pub enum LexemeKind<'a> {
     /// ^[a-zA-Z_][a-zA-Z_0-9]* and not a keyword
-    Name(&'a str), // does not begin with a numer, alphanumeric.
+    Name(&'a str),
     /// Nummerical value,
     Number(& 'a str),
+    /// Primarly to preserve spacing and lines.
     /// "exmpale string content" without "
     StringContent(&'a str),
     /// Anything literal in the grammar. nil | false | + | ... | end | and co.
@@ -124,6 +149,18 @@ mod tests {
     }
 
     #[test]
+    fn lex_one_char() {
+        let input = "w";
+
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        let expected = [LexemeKind::Name("w")];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test]
     fn lex_one_word() {
         let input = "word";
 
@@ -143,8 +180,21 @@ mod tests {
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
         let expected = [LexemeKind::Name("word")];
-        println!("{:?}", expected);
-        println!("{:?}", values);
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test]
+    fn lex_two_chars() {
+        let input = "a b";
+
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        let expected = [
+            LexemeKind::Name("a"),
+            LexemeKind::Name("b"),
+        ];
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
     }
@@ -175,10 +225,53 @@ mod tests {
             LexemeKind::Name("one"),
             LexemeKind::Name("two"),
         ];
-        println!("{:?}", expected);
-        println!("{:?}", values);
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
     }
 
+    #[test]
+    fn lex_singel_token_char() {
+        let input = "+";
+
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        let expected = [
+            LexemeKind::Name("+"),
+        ];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test]
+    fn lex_token_char_with_no_space() {
+        let input = "1+2";
+
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        let expected = [
+            LexemeKind::Name("1"),
+            LexemeKind::Name("+"),
+            LexemeKind::Name("2"),
+        ];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test]
+    fn lex_token_char_with_space() {
+        let input = "1 + 2";
+
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        let expected = [
+            LexemeKind::Name("1"),
+            LexemeKind::Name("+"),
+            LexemeKind::Name("2"),
+        ];
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
 }
