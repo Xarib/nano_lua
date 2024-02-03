@@ -1,5 +1,5 @@
 use core::panic;
-use std::str::Chars;
+use std::{str::Chars, iter::Peekable};
 use phf::phf_set;
 
 
@@ -22,9 +22,8 @@ static RESERVED_TOKENS: phf::Set<&'static str> = phf_set! {
 #[derive(Debug)]
 pub struct Lexer<'a> {
     input: &'a str,
-    chars: Chars<'a>,
+    chars: Peekable<Chars<'a>>,
     lex_start: usize,
-    lex_size: usize,
     token_mode: bool,
     line: usize,
     line_start: usize,
@@ -34,32 +33,12 @@ impl Lexer<'_> {
     pub fn from(input: &str) -> Lexer {
         Lexer { 
             input,
-            chars: input.chars(),
+            chars: input.chars().peekable(),
             lex_start: 0,
-            lex_size: 0,
             token_mode: false,
             line: 0, 
             line_start: 0,
         }
-    }
-
-}
-
-impl<'a> Lexer<'a>  {
-    fn create_lexeme(&self) -> Lexeme<'a> {
-        Lexeme {
-            kind: LexemeKind::Name(self.get_val()),
-            line: self.line,
-            line_pos: self.lex_start - self.line_start,
-        }
-    }
-
-    fn get_val(&self) -> &'a str {
-        &self.input[self.lex_start..self.lex_start + self.lex_size]
-    }
-
-    fn val_empty(&self) -> bool {
-        self.lex_size == 0
     }
 }
 
@@ -67,58 +46,104 @@ impl<'a> Iterator for Lexer<'a> {
     type Item = Lexeme<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.lex_start >= self.input.len() {
-            return None;
-        }
-
-        let mut lex_start_offset: usize = 0;
-        let mut lex_new_init_size: usize = 1;
-
-        // DO NOT early return in this loop.
-        // Break out of the loop depending on the current char and state and create a lexemen with the 
-        // preceeding text when it makes sense.
-        while let Some(current_char) = self.chars.next() {
-            println!("'{}'|'{}'", self.get_val(), current_char);
-
-            if current_char.is_whitespace() {
-                self.token_mode = false;
-
-                if !self.val_empty() {
-                    lex_start_offset = 1;
-                    lex_new_init_size = 0;
-                    break;
-                } else {
-                    self.lex_start += 1;
-                    continue;
+        // let mut size: usize = 1;
+        match self.chars.next() {
+            None => None,
+            Some(mut current_char) => {
+                while current_char.is_whitespace() {
+                    current_char = match self.chars.next() {
+                        Some(c) => {
+                            self.lex_start += 1; 
+                            c
+                        },
+                        None => return None,
+                    };
                 }
-            } else if !self.token_mode && TOKEN_CHAR.contains(&current_char) {
-                self.token_mode = true;
 
-                if !self.val_empty() {
-                    break;
+                // Non whitespace from here
+
+                match current_char {
+                    current_char if TOKEN_CHAR.contains(&current_char) => {
+                        self.process_token()
+                    },
+                    _ => self.process_word_like(),
                 }
-            } else if self.token_mode && !RESERVED_TOKENS.contains(&self.input[self.lex_start..self.lex_start + self.lex_size + 1]){
-                self.token_mode = TOKEN_CHAR.contains(&current_char);
-                break;
             }
-
-            self.lex_size += 1;
         }
+    }
+}
 
-        // No items left && empty
-        if self.val_empty() {
-            return None;
+impl<'a> Lexer<'a>  {
+    fn process_lexeme(&mut self, value: &'a str) -> Lexeme<'a> {
+        let lex = Lexeme {
+            kind: LexemeKind::Name(value),
+            line: self.line,
+            line_pos: self.lex_start - self.line_start,
+        };
+
+        self.lex_start += value.len();
+
+        lex
+    }
+
+    fn get_val(&self, lex_size: usize) -> &'a str {
+        &self.input[self.lex_start..self.lex_start + lex_size]
+    }
+
+    fn process_last(&mut self) -> Option<Lexeme<'a>> {
+        println!("last");
+        let rest = &self.input[self.lex_start..];
+
+        let lex = if !rest.is_empty() {
+            Some(self.process_lexeme(rest))
+        } else {
+            None
+        };
+
+        self.lex_start = self.input.len();
+
+        return lex;
+    }
+
+    /// Staring from current char
+    fn process_word_like(&mut self) -> Option<Lexeme<'a>> {
+        let mut size: usize = 1;
+        loop {
+            match self.chars.peek() {
+                Some(next_char) if next_char.is_whitespace() => {
+                    return Some(self.process_lexeme(self.get_val(size)));
+                },
+                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
+                    return Some(self.process_lexeme(self.get_val(size)));
+                },
+                Some(_) => {
+                    _ = self.chars.next();
+                    size += 1
+                },
+                None => return self.process_last(),
+            }
         }
+    }
 
-        println!("Create: '{}'", self.get_val());
-
-        // Always non empty string
-        let lex = self.create_lexeme();
-        self.lex_start += self.lex_size + lex_start_offset;
-        self.lex_size = lex_new_init_size;
-
-        println!("Next start: '{}'", self.lex_start);
-        Some(lex)
+    /// Staring from current char
+    fn process_token(&mut self) -> Option<Lexeme<'a>> {
+        let mut size: usize = 1;
+        loop {
+            match self.chars.peek() {
+                Some(next_char) if !TOKEN_CHAR.contains(next_char) => {
+                    return Some(self.process_lexeme(self.get_val(size)));
+                },
+                // No use of get_val because of mutual borrow error.
+                Some(_) if !RESERVED_TOKENS.contains(&self.input[self.lex_start..self.lex_start + size + 1]) => {
+                    return Some(self.process_lexeme(self.get_val(size)));
+                },
+                Some(_) => {
+                    _ = self.chars.next();
+                    size += 1
+                },
+                None => return self.process_last(),
+            }
+        }
     }
 }
 
