@@ -62,6 +62,9 @@ impl<'a> Iterator for Lexer<'a> {
                 match current_char {
                     '"' => self.process_string('"'),
                     '\'' => self.process_string('\''),
+                    current_char if current_char.is_digit(10) => {
+                        self.process_numer_like()
+                    },
                     current_char if TOKEN_CHAR.contains(&current_char) => {
                         self.process_token()
                     },
@@ -73,14 +76,14 @@ impl<'a> Iterator for Lexer<'a> {
 }
 
 impl<'a> Lexer<'a>  {
-    fn process_lexeme(&mut self, value: &'a str) -> Lexeme<'a> {
+    fn create_lexeme(&mut self, kind: LexemeKind<'a>) -> Lexeme<'a> {
         let lex = Lexeme {
-            kind: LexemeKind::Name(value),
+            kind,
             line: self.line,
             line_pos: self.lex_start - self.line_start,
         };
 
-        self.lex_start += value.len();
+        self.lex_start += lex.kind.str_len();
 
         lex
     }
@@ -89,11 +92,11 @@ impl<'a> Lexer<'a>  {
         &self.input[self.lex_start..self.lex_start + lex_size]
     }
 
-    fn process_last(&mut self) -> Option<Lexeme<'a>> {
+    fn process_last(&mut self, kinder: fn(&'a str) -> LexemeKind<'a>) -> Option<Lexeme<'a>> {
         let rest = &self.input[self.lex_start..];
 
         let lex = if !rest.is_empty() {
-            Some(self.process_lexeme(rest))
+            Some(self.create_lexeme(kinder(rest)))
         } else {
             None
         };
@@ -109,19 +112,44 @@ impl<'a> Lexer<'a>  {
         loop {
             match self.chars.peek() {
                 Some(next_char) if next_char.is_whitespace() => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
                 },
                 Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
                 },
                 Some('"') | Some('\'') => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
                 },
                 Some(_) => {
-                    _ = self.chars.next();
-                    size += 1
+                    if let Some(c) = self.chars.next() {
+                        size += c.len_utf8();
+                    }
                 },
-                None => return self.process_last(),
+                None => return self.process_last(|s| LexemeKind::Name(s)),
+            }
+        }
+    }
+
+    /// Staring from current char
+    fn process_numer_like(&mut self) -> Option<Lexeme<'a>> {
+        let mut size: usize = 1;
+        loop {
+            match self.chars.peek() {
+                Some(next_char) if next_char.is_whitespace() => {
+                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
+                },
+                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
+                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
+                },
+                Some('"') | Some('\'') => {
+                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
+                },
+                Some(_) => {
+                    if let Some(c) = self.chars.next() {
+                        size += c.len_utf8();
+                    }
+                },
+                None => return self.process_last(|s| LexemeKind::Number(s)),
             }
         }
     }
@@ -132,20 +160,21 @@ impl<'a> Lexer<'a>  {
         loop {
             match self.chars.peek() {
                 Some(next_char) if !TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
                 },
                 Some('"') | Some('\'') => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
                 },
                 // No use of get_val because of mutual borrow error.
                 Some(_) if !RESERVED_TOKENS.contains(&self.input[self.lex_start..self.lex_start + size + 1]) => {
-                    return Some(self.process_lexeme(self.get_val(size)));
+                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
                 },
                 Some(_) => {
-                    _ = self.chars.next();
-                    size += 1
+                    if let Some(c) = self.chars.next() {
+                        size += c.len_utf8();
+                    }
                 },
-                None => return self.process_last(),
+                None => return self.process_last(|s| LexemeKind::Fix(s)),
             }
         }
     }
@@ -156,16 +185,17 @@ impl<'a> Lexer<'a>  {
         loop {
             match self.chars.next() {
                 Some('\\') => {
-                    _ = self.chars.next(); // Skip next delimiter
-                    size += 2
+                    if let Some(c) = self.chars.next(){
+                        size += 1 + c.len_utf8();
+                    }
                 },
                 Some(c) if c == current_delim => {
-                    return Some(self.process_lexeme(self.get_val(size + 1)));
+                    return Some(self.create_lexeme(LexemeKind::StringLiteral(self.get_val(size + 1))));
                 },
-                Some(_) => {
-                    size += 1
+                Some(c) => {
+                    size += c.len_utf8();
                 },
-                None => return self.process_last(),
+                None => return self.process_last(|s| LexemeKind::StringLiteral(s)),
             }
         }
     }
@@ -179,10 +209,21 @@ pub enum LexemeKind<'a> {
     Number(& 'a str),
     /// Primarly to preserve spacing and lines.
     /// Includes string delimiters.
-    StringContent(&'a str),
-    /// Anything literal in the grammar. nil | false | + | ... | end | and co.
+    StringLiteral(&'a str),
+    /// Anything thath is a fixed char or string sequence in the grammar. nil | false | + | ... | end | and co.
     /// Takes the biggest variant possible
-    Literal(&'a str),
+    Fix(&'a str),
+}
+
+impl LexemeKind<'_> {
+    fn str_len(&self) -> usize {
+        match self {
+            LexemeKind::Name(s) => s.len(),
+            LexemeKind::Number(s) => s.len(),
+            LexemeKind::StringLiteral(s) => s.len(),
+            LexemeKind::Fix(s) => s.len(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -195,8 +236,6 @@ pub struct Lexeme<'a> {
 
 #[cfg(test)]
 mod tests {
-    use core::panic;
-
     use super::*;
     use test_case::{test_case, test_matrix};
 
@@ -229,16 +268,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("+", &[LexemeKind::Name("+")]; "standalone")] #[test_case("  +  ", &[LexemeKind::Name("+")]; "standalone with space")]
-    #[test_case("+2", &[LexemeKind::Name("+"), LexemeKind::Name("2")]; "start no space")]
-    #[test_case("  +2", &[LexemeKind::Name("+"), LexemeKind::Name("2")]; "start with preceeding space")]
-    #[test_case("  + 2", &[LexemeKind::Name("+"), LexemeKind::Name("2")]; "start with space around")]
-    #[test_case("1+", &[LexemeKind::Name("1"), LexemeKind::Name("+")]; "end no space")]
-    #[test_case("1+  ", &[LexemeKind::Name("1"), LexemeKind::Name("+")]; "end with preceeding space")]
-    #[test_case("1 +  ", &[LexemeKind::Name("1"), LexemeKind::Name("+")]; "end with space around")]
-    #[test_case("1+2", &[LexemeKind::Name("1"), LexemeKind::Name("+"), LexemeKind::Name("2")]; "in between with no space")]
-    #[test_case("1 + 2", &[LexemeKind::Name("1"), LexemeKind::Name("+"), LexemeKind::Name("2")]; "in between with space between")]
-    #[test_case("  1   +  2  ", &[LexemeKind::Name("1"), LexemeKind::Name("+"), LexemeKind::Name("2")]; "in between with space around")]
+    #[test_case("+", &[LexemeKind::Fix("+")]; "standalone")] 
+    #[test_case("  +  ", &[LexemeKind::Fix("+")]; "standalone with space")]
+    #[test_case("+2", &[LexemeKind::Fix("+"), LexemeKind::Number("2")]; "start no space")]
+    #[test_case("  +2", &[LexemeKind::Fix("+"), LexemeKind::Number("2")]; "start with preceeding space")]
+    #[test_case("  + 2", &[LexemeKind::Fix("+"), LexemeKind::Number("2")]; "start with space around")]
+    #[test_case("1+", &[LexemeKind::Number("1"), LexemeKind::Fix("+")]; "end no space")]
+    #[test_case("1+  ", &[LexemeKind::Number("1"), LexemeKind::Fix("+")]; "end with preceeding space")]
+    #[test_case("1 +  ", &[LexemeKind::Number("1"), LexemeKind::Fix("+")]; "end with space around")]
+    #[test_case("1+2", &[LexemeKind::Number("1"), LexemeKind::Fix("+"), LexemeKind::Number("2")]; "in between with no space")]
+    #[test_case("1 + 2", &[LexemeKind::Number("1"), LexemeKind::Fix("+"), LexemeKind::Number("2")]; "in between with space between")]
+    #[test_case("  1   +  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("+"), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_1_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -247,17 +287,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("==", &[LexemeKind::Name("==")]; "standalone")]
-    #[test_case("  ==  ", &[LexemeKind::Name("==")]; "standalone with space")]
-    #[test_case("==2", &[LexemeKind::Name("=="), LexemeKind::Name("2")]; "start no space")]
-    #[test_case("  ==2", &[LexemeKind::Name("=="), LexemeKind::Name("2")]; "start with preceeding space")]
-    #[test_case("  == 2", &[LexemeKind::Name("=="), LexemeKind::Name("2")]; "start with space around")]
-    #[test_case("1==", &[LexemeKind::Name("1"), LexemeKind::Name("==")]; "end no space")]
-    #[test_case("1==  ", &[LexemeKind::Name("1"), LexemeKind::Name("==")]; "end with preceeding space")]
-    #[test_case("1 ==  ", &[LexemeKind::Name("1"), LexemeKind::Name("==")]; "end with space around")]
-    #[test_case("1==2", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("2")]; "in between with no space")]
-    #[test_case("1 == 2", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("2")]; "in between with space between")]
-    #[test_case("  1   ==  2  ", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("2")]; "in between with space around")]
+    #[test_case("==", &[LexemeKind::Fix("==")]; "standalone")]
+    #[test_case("  ==  ", &[LexemeKind::Fix("==")]; "standalone with space")]
+    #[test_case("==2", &[LexemeKind::Fix("=="), LexemeKind::Number("2")]; "start no space")]
+    #[test_case("  ==2", &[LexemeKind::Fix("=="), LexemeKind::Number("2")]; "start with preceeding space")]
+    #[test_case("  == 2", &[LexemeKind::Fix("=="), LexemeKind::Number("2")]; "start with space around")]
+    #[test_case("1==", &[LexemeKind::Number("1"), LexemeKind::Fix("==")]; "end no space")]
+    #[test_case("1==  ", &[LexemeKind::Number("1"), LexemeKind::Fix("==")]; "end with preceeding space")]
+    #[test_case("1 ==  ", &[LexemeKind::Number("1"), LexemeKind::Fix("==")]; "end with space around")]
+    #[test_case("1==2", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Number("2")]; "in between with no space")]
+    #[test_case("1 == 2", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Number("2")]; "in between with space between")]
+    #[test_case("  1   ==  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_2_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -266,17 +306,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("...", &[LexemeKind::Name("...")]; "standalone")] 
-    #[test_case("  ...  ", &[LexemeKind::Name("...")]; "standalone with space")]
-    #[test_case("...2", &[LexemeKind::Name("..."), LexemeKind::Name("2")]; "start no space")]
-    #[test_case("  ...2", &[LexemeKind::Name("..."), LexemeKind::Name("2")]; "start with preceeding space")]
-    #[test_case("  ... 2", &[LexemeKind::Name("..."), LexemeKind::Name("2")]; "start with space around")]
-    #[test_case("1...", &[LexemeKind::Name("1"), LexemeKind::Name("...")]; "end no space")]
-    #[test_case("1...  ", &[LexemeKind::Name("1"), LexemeKind::Name("...")]; "end with preceeding space")]
-    #[test_case("1 ...  ", &[LexemeKind::Name("1"), LexemeKind::Name("...")]; "end with space around")]
-    #[test_case("1...2", &[LexemeKind::Name("1"), LexemeKind::Name("..."), LexemeKind::Name("2")]; "in between with no space")]
-    #[test_case("1 ... 2", &[LexemeKind::Name("1"), LexemeKind::Name("..."), LexemeKind::Name("2")]; "in between with space between")]
-    #[test_case("  1   ...  2  ", &[LexemeKind::Name("1"), LexemeKind::Name("..."), LexemeKind::Name("2")]; "in between with space around")]
+    #[test_case("...", &[LexemeKind::Fix("...")]; "standalone")] 
+    #[test_case("  ...  ", &[LexemeKind::Fix("...")]; "standalone with space")]
+    #[test_case("...2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start no space")]
+    #[test_case("  ...2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start with preceeding space")]
+    #[test_case("  ... 2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start with space around")]
+    #[test_case("1...", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end no space")]
+    #[test_case("1...  ", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end with preceeding space")]
+    #[test_case("1 ...  ", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end with space around")]
+    #[test_case("1...2", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with no space")]
+    #[test_case("1 ... 2", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with space between")]
+    #[test_case("  1   ...  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_3_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -285,17 +325,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("===", &[LexemeKind::Name("=="), LexemeKind::Name("=")]; "standalone")] 
-    #[test_case("  ===  ", &[LexemeKind::Name("=="), LexemeKind::Name("=")]; "standalone with space")]
-    #[test_case("===2", &[LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "start no space")]
-    #[test_case("  ===2", &[LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "start with preceeding space")]
-    #[test_case("  === 2", &[LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "start with space around")]
-    #[test_case("1===", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("=")]; "end no space")]
-    #[test_case("1===  ", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("=")]; "end with preceeding space")]
-    #[test_case("1 ===  ", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("=")]; "end with space around")]
-    #[test_case("1===2", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "in between with no space")]
-    #[test_case("1 === 2", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "in between with space between")]
-    #[test_case("  1   ===  2  ", &[LexemeKind::Name("1"), LexemeKind::Name("=="), LexemeKind::Name("="), LexemeKind::Name("2")]; "in between with space around")]
+    #[test_case("===", &[LexemeKind::Fix("=="), LexemeKind::Fix("=")]; "standalone")] 
+    #[test_case("  ===  ", &[LexemeKind::Fix("=="), LexemeKind::Fix("=")]; "standalone with space")]
+    #[test_case("===2", &[LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "start no space")]
+    #[test_case("  ===2", &[LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "start with preceeding space")]
+    #[test_case("  === 2", &[LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "start with space around")]
+    #[test_case("1===", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("=")]; "end no space")]
+    #[test_case("1===  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("=")]; "end with preceeding space")]
+    #[test_case("1 ===  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("=")]; "end with space around")]
+    #[test_case("1===2", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "in between with no space")]
+    #[test_case("1 === 2", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "in between with space between")]
+    #[test_case("  1   ===  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_always_biggest_possible(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -304,17 +344,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("\"content\"", &[LexemeKind::Name("\"content\"")]; "standalone")]
-    #[test_case("  \"content\"  ", &[LexemeKind::Name("\"content\"")]; "standalone with space")]
-    #[test_case("\"content\"b", &[LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "start no space")]
-    #[test_case("  \"content\"b", &[LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "start with preceeding space")]
-    #[test_case("  \"content\" b", &[LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "start with space around")]
-    #[test_case("a\"content\"", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\"")]; "end no space")]
-    #[test_case("a\"content\"  ", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\"")]; "end with preceeding space")]
-    #[test_case("a \"content\"  ", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\"")]; "end with space around")]
-    #[test_case("a\"content\"b", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "in between with no space")]
-    #[test_case("a \"content\" b", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "in between with space between")]
-    #[test_case("  a   \"content\"  b  ", &[LexemeKind::Name("a"), LexemeKind::Name("\"content\""), LexemeKind::Name("b")]; "in between with space around")]
+    #[test_case("\"content\"", &[LexemeKind::StringLiteral("\"content\"")]; "standalone")]
+    #[test_case("  \"content\"  ", &[LexemeKind::StringLiteral("\"content\"")]; "standalone with space")]
+    #[test_case("\"content\"b", &[LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "start no space")]
+    #[test_case("  \"content\"b", &[LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "start with preceeding space")]
+    #[test_case("  \"content\" b", &[LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "start with space around")]
+    #[test_case("a\"content\"", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\"")]; "end no space")]
+    #[test_case("a\"content\"  ", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\"")]; "end with preceeding space")]
+    #[test_case("a \"content\"  ", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\"")]; "end with space around")]
+    #[test_case("a\"content\"b", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "in between with no space")]
+    #[test_case("a \"content\" b", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "in between with space between")]
+    #[test_case("  a   \"content\"  b  ", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "in between with space around")]
     fn lex_string_with_double_quote_around_letters(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -323,17 +363,17 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("''", &[LexemeKind::Name("''")]; "standalone")]
-    #[test_case("  ''  ", &[LexemeKind::Name("''")]; "standalone with space")]
-    #[test_case("'')", &[LexemeKind::Name("''"), LexemeKind::Name(")")]; "start no space")]
-    #[test_case("  '')", &[LexemeKind::Name("''"), LexemeKind::Name(")")]; "start with preceeding space")]
-    #[test_case("  '' )", &[LexemeKind::Name("''"), LexemeKind::Name(")")]; "start with space around")]
-    #[test_case("(''", &[LexemeKind::Name("("), LexemeKind::Name("''")]; "end no space")]
-    #[test_case("(''  ", &[LexemeKind::Name("("), LexemeKind::Name("''")]; "end with preceeding space")]
-    #[test_case("( ''  ", &[LexemeKind::Name("("), LexemeKind::Name("''")]; "end with space around")]
-    #[test_case("('')", &[LexemeKind::Name("("), LexemeKind::Name("''"), LexemeKind::Name(")")]; "in between with no space")]
-    #[test_case("( '' )", &[LexemeKind::Name("("), LexemeKind::Name("''"), LexemeKind::Name(")")]; "in between with space between")]
-    #[test_case("  (   ''  )  ", &[LexemeKind::Name("("), LexemeKind::Name("''"), LexemeKind::Name(")")]; "in between with space around")]
+    #[test_case("''", &[LexemeKind::StringLiteral("''")]; "standalone")]
+    #[test_case("  ''  ", &[LexemeKind::StringLiteral("''")]; "standalone with space")]
+    #[test_case("'')", &[LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "start no space")]
+    #[test_case("  '')", &[LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "start with preceeding space")]
+    #[test_case("  '' )", &[LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "start with space around")]
+    #[test_case("(''", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''")]; "end no space")]
+    #[test_case("(''  ", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''")]; "end with preceeding space")]
+    #[test_case("( ''  ", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''")]; "end with space around")]
+    #[test_case("('')", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "in between with no space")]
+    #[test_case("( '' )", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "in between with space between")]
+    #[test_case("  (   ''  )  ", &[LexemeKind::Fix("("), LexemeKind::StringLiteral("''"), LexemeKind::Fix(")")]; "in between with space around")]
     fn lex_empty_string_with_single_quote_around_token(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
@@ -344,28 +384,34 @@ mod tests {
 
     #[test_matrix(
         ['\u{0022}', '\u{0027}'],
-        ["content", "  should\npreserve\n\tspacing  ", "if true then\n    print(1)\nelse\n    print(0)\nend"]
+        ["content", "ä", "😂", "  should\npreserve\n\tspacing  ", "if true then\n    print(1)\nelse\n    print(0)\nend"]
     )]
         // TODO ä, and 😂. "size += 1" is naive: https://doc.rust-lang.org/book/ch08-02-strings.html
         // also. Char does not include everything in UTF-8.
     fn lex_string_preserve_string_content(delimiter: char, content: &'static str) {
         let input = format!("{delimiter}{content}{delimiter}");
-        let expected = [LexemeKind::Name(&input)];
+        let expected = [LexemeKind::StringLiteral(&input)];
 
         let lexer = Lexer::from(&input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
-        println!(":{}:", input);
-        println!(":{:?}:", expected);
-        println!(":{:?}:", values);
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
     }
 
-    #[test_case("\' \", \\\", \\' \'", &[LexemeKind::Name("\' \", \\\", \\' \'")]; "single quote")]
-    #[test_case("\" ', \\', \\\" \"", &[LexemeKind::Name("\" ', \\', \\\" \"")]; "double quote")]
-    #[test_case("'\\f'", &[LexemeKind::Name("'\\f'")]; "escape other chars")]
+    #[test_case("\' \", \\\", \\' \'", &[LexemeKind::StringLiteral("\' \", \\\", \\' \'")]; "single quote")]
+    #[test_case("\" ', \\', \\\" \"", &[LexemeKind::StringLiteral("\" ', \\', \\\" \"")]; "double quote")]
+    #[test_case("'\\f'", &[LexemeKind::StringLiteral("'\\f'")]; "escape other chars")]
     fn lex_string_preserve_escapeings(input: &'static str, expected: &[LexemeKind]) {
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test_case("=😂", &[LexemeKind::Fix("="), LexemeKind::Name("😂")]; "escape other chars")]
+    fn lex_edge_case(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
 
