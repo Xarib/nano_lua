@@ -16,6 +16,13 @@ static RESERVED_TOKENS: phf::Set<&'static str> = phf_set! {
     ";", ":", ",", ".", "..", "..."
 };
 
+static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
+    "and", "break", "do", "else", "elseif", "end",
+    "false", "for", "function", "goto", "if", "in",
+    "local", "nil", "not", "or", "repeat", "return",
+    "then", "true", "until", "while"
+};
+
 #[derive(Debug)]
 pub struct Lexer<'a> {
     input: &'a str,
@@ -113,23 +120,32 @@ impl<'a> Lexer<'a> {
     /// Staring from current char
     fn process_word_like(&mut self) -> Option<Lexeme<'a>> {
         let mut size: usize = 1;
+
+        let identify_kind = |value: &'a str| {
+            if RESERVED_KEYWORDS.contains(value) {
+                LexemeKind::Fix(value)
+            } else {
+                LexemeKind::Name(value)
+            }
+        };
+
         loop {
             match self.chars.peek() {
                 Some(next_char) if next_char.is_whitespace() => {
-                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
+                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
                 }
                 Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
+                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
                 }
                 Some('"') | Some('\'') => {
-                    return Some(self.create_lexeme(LexemeKind::Name(self.get_val(size))));
+                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
                 }
                 Some(_) => {
                     if let Some(c) = self.chars.next() {
                         size += c.len_utf8();
                     }
                 }
-                None => return self.process_last(|s| LexemeKind::Name(s)),
+                None => return self.process_last(identify_kind),
             }
         }
     }
@@ -523,6 +539,16 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
+    #[test_case("and", &[LexemeKind::Fix("and")]; "keyword 'and'")]
+    #[test_case("function", &[LexemeKind::Fix("function")]; "keyword 'function'")]
+    fn keyword_is_lexeme_kind_fix(input: &'static str, expected: &[LexemeKind]) {
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
     #[test_case("=😂", &[LexemeKind::Fix("="), LexemeKind::Name("😂")]; "escape other chars")]
     fn lex_edge_case(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
@@ -562,4 +588,5 @@ mod tests {
         let lexer = Lexer::from("'\n'");
         let _values = lexer.into_iter().map(|lex| lex.line).collect::<Vec<_>>();
     }
+
 }
