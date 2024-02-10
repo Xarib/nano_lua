@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use ordered_float::NotNan;
 use phf::phf_set;
 
-pub mod token;
+pub mod lexing;
+pub mod parsing;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum HashTypes {
@@ -27,18 +28,3 @@ enum Type {
 
 // TODO support nan
 type LuaType = Option<Type>;
-
-static RESERVED_TOKENS: phf::Set<&'static str> = phf_set! {
-    "+", "-", "*", "/", "%", "^", "#",
-    "&", "~", "|", "<<", ">>", "//",
-    "==", "~=", "<=", ">=", "<", ">", "=",
-    "(", ")", "{", "}", "[", "]", "::",
-    ";", ":", ",", ".", "..", "..."
-};
-
-static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
-    "and", "break", "do", "else", "elseif", "end",
-    "false", "for", "function", "goto", "if", "in",
-    "local", "nil", "not", "or", "repeat", "return",
-    "then", "true", "until", "while"
-};
