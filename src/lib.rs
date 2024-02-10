@@ -28,4 +28,3 @@ enum Type {
 
 // TODO support nan
 type LuaType = Option<Type>;
-

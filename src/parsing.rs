@@ -1,3 +1,375 @@
-// TODO
-fn parse_block() {
+use std::iter::Peekable;
+
+use crate::lexing::{Lexeme, LexemeKind};
+
+/// Essentially a collection of callback functions
+/// Default implementation must be always NOP
+pub trait ParserVisitor {
+    fn on_block() {}
+    fn on_if() {}
+    fn on_else_if() {}
+    fn on_else() {}
+}
+
+struct NopVisitor;
+
+impl NopVisitor {
+    fn new() -> Self {
+        Self {}
+    }
+}
+
+impl ParserVisitor for NopVisitor {}
+
+// README
+// #1
+// Parse exactly what the syntax says even if it does not make sense.
+// Grammar reference https://www.lua.org/manual/5.4/manual.html#9
+// Example: "break" statement not in a loop. Is accepted by the syntax but should cause a runtime
+// error. Runtime is not handled in this file.
+//
+// #2
+// In a function only consume whats is fix in the production.
+// Example: stat ::= if exp then block {elseif exp then block} [else block] end
+// Stat only consumes: if, then, {elseif, then}, [else], end,
+// exp and block are other functions
+
+fn next_with_exact_check<'a, I>(lexer: &mut Peekable<I>, expected: LexemeKind<'a>)
+where
+    I: Iterator<Item = Lexeme<'a>>,
+{
+    match lexer.next() {
+        Some(next) if next.kind == expected => (),
+        _ => todo!("error: unexpected token, expected {:?}", expected),
+    }
+}
+
+fn next_with_discriminant_check<'a, I>(lexer: &mut Peekable<I>, expected: LexemeKind<'a>)
+where
+    I: Iterator<Item = Lexeme<'a>>,
+{
+    match lexer.next() {
+        Some(next) if std::mem::discriminant(&next.kind) == std::mem::discriminant(&expected) => (),
+        _ => todo!("error: unexpected token, expected {:?}", expected),
+    }
+}
+
+pub fn parse_top_block<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    loop {
+        match lexer.peek() {
+            Some(peek) => {
+                let kind = peek.kind;
+                parse_block_child(lexer, visitor, kind)
+            }
+            None => break,
+        }
+    }
+}
+
+fn parse_block_in_stat<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+    terminator: fn(LexemeKind) -> bool,
+) {
+    loop {
+        match lexer.peek() {
+            Some(peek) if terminator(peek.kind) => {
+                break;
+            }
+            Some(peek) => {
+                let kind = peek.kind;
+                parse_block_child(lexer, visitor, kind)
+            }
+            _ => todo!("error: Expected lexeme"),
+        }
+    }
+}
+
+fn parse_block_child<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+    next_kind: LexemeKind<'a>,
+) {
+    match next_kind {
+        LexemeKind::Fix(";") => parse_stat_semicolon(lexer, visitor),
+        LexemeKind::Fix("break") => parse_stat_break(lexer, visitor),
+        LexemeKind::Fix("goto") => parse_stat_goto(lexer, visitor),
+        LexemeKind::Fix("do") => parse_stat_do(lexer, visitor),
+        LexemeKind::Fix("while") => parse_stat_while(lexer, visitor),
+        LexemeKind::Fix("if") => parse_stat_if(lexer, visitor),
+        LexemeKind::Fix("repeat") => parse_stat_repeat(lexer, visitor),
+        LexemeKind::Fix("for") => parse_stat_for(lexer, visitor),
+        _ => todo!("error"),
+    }
+}
+
+// ------ STAT ------
+
+fn parse_stat_semicolon<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume ";"
+}
+
+fn parse_stat_break<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "break"
+}
+
+fn parse_stat_goto<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "goto"
+    next_with_discriminant_check(lexer, LexemeKind::Name(""));
+}
+
+fn parse_stat_do<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "do"
+    parse_block_in_stat(lexer, visitor, |peek_kind| peek_kind == LexemeKind::Fix("end"));
+    _ = lexer.next(); // Safe, consume "end"
+}
+
+fn parse_stat_while<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "while"
+    parse_exp(lexer, visitor);
+    next_with_exact_check(lexer, LexemeKind::Fix("do"));
+    parse_block_in_stat(lexer, visitor, |peek_kind| peek_kind == LexemeKind::Fix("end"));
+    _ = lexer.next(); // Safe, consume "end"
+}
+
+fn parse_stat_repeat<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "repeat"
+    parse_block_in_stat(lexer, visitor, |peek_kind| peek_kind == LexemeKind::Fix("until"));
+    _ = lexer.next(); // Safe, consume "until"
+    parse_exp(lexer, visitor);
+}
+
+fn parse_stat_if<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "if"
+    parse_exp(lexer, visitor);
+    next_with_exact_check(lexer, LexemeKind::Fix("then"));
+
+    loop {
+        parse_block_in_stat(lexer, visitor, |kind| match kind {
+            LexemeKind::Fix("elseif") | LexemeKind::Fix("else") | LexemeKind::Fix("end") => true,
+            _ => false,
+        });
+
+        match lexer.next().unwrap().kind {
+            LexemeKind::Fix("elseif") => {
+                parse_exp(lexer, visitor);
+                next_with_exact_check(lexer, LexemeKind::Fix("then"));
+            }
+            LexemeKind::Fix("else") => {
+                parse_block_in_stat(lexer, visitor, |kind| kind == LexemeKind::Fix("end"));
+                next_with_exact_check(lexer, LexemeKind::Fix("end"));
+                break;
+            }
+            LexemeKind::Fix("end") => break,
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn parse_stat_for<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "for"
+    let count = parse_name_list(lexer, visitor);
+
+    match lexer.next() {
+        Some(next) => {
+            match (count, next.kind) {
+                (1, LexemeKind::Fix("=")) => parse_stat_for_numeric(lexer, visitor),
+                (_, LexemeKind::Fix("in")) => parse_stat_for_generic(lexer, visitor),
+                _ => todo!("error"),
+            }
+        },
+        None => todo!("error"),
+    }
+}
+
+fn parse_stat_for_numeric<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    parse_exp(lexer, visitor);
+    next_with_exact_check(lexer, LexemeKind::Fix(","));
+    parse_exp(lexer, visitor);
+
+    match lexer.peek() {
+        Some(peek) if peek.kind == LexemeKind::Fix(",") => {
+            next_with_exact_check(lexer, LexemeKind::Fix(","));
+            parse_exp(lexer, visitor);
+        },
+        Some(_) => (),
+        None => todo!("error"),
+    }
+}
+
+fn parse_stat_for_generic<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    parse_exp_list(lexer, visitor);
+    next_with_exact_check(lexer, LexemeKind::Fix("do"));
+    parse_block_in_stat(lexer, visitor, |peek_kind| peek_kind == LexemeKind::Fix("end"));
+    _ = lexer.next(); // Safe, consume "end"
+}
+
+
+fn parse_name_list<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) -> usize {
+    let mut count: usize = 0;
+    loop {
+        next_with_discriminant_check(lexer, LexemeKind::Name(""));
+        count += 1;
+
+        match lexer.peek() {
+            Some(peek) => {
+                match peek.kind {
+                    LexemeKind::Fix(",") => {
+                        _ = lexer.next(); // Safe, consume ","
+                        continue;
+                    },
+                    _ => break count,
+                }
+            },
+            None => todo!("error: unexpected end"),
+        }
+    }
+}
+
+fn parse_exp_list<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    loop {
+        parse_exp(lexer, visitor);
+
+        match lexer.peek() {
+            Some(peek) => {
+                match peek.kind {
+                    LexemeKind::Fix(",") => {
+                        _ = lexer.next(); // Safe, consume ","
+                        continue;
+                    },
+                    _ => break,
+                }
+            },
+            None => todo!("error: unexpected end"),
+        }
+    }
+}
+
+fn parse_exp<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    // TODO implemnt
+    let lex = match lexer.next() {
+        Some(lex) => lex,
+        None => todo!("error: unexpected"),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lexing::Lexer;
+
+    use super::{parse_top_block, NopVisitor};
+    use test_case::test_case;
+
+    // PARSING TESTING ONLY
+    // NO AST
+    // NO RUNTIME fails
+    // TODO return must be last statement
+    // TODO multiple statement tests, to check if consumed correctly
+
+    #[test]
+    fn api_allow_any_lexeme_iterator() {
+        parse_top_block(&mut [].into_iter().peekable(), &NopVisitor::new());
+        parse_top_block(&mut Lexer::from("").peekable(), &NopVisitor::new());
+    }
+
+    // ------ STAT ------
+
+    #[test_case(";"; "single semicolon")]
+    #[test_case(";;;"; "multiple semicolons")]
+    fn parse_stat_semicolon_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("break")]
+    fn parse_stat_break_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("goto example")]
+    #[test_case("goto anyName")]
+    fn parse_stat_goto_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("do end")]
+    #[test_case("do break end")]
+    fn parse_stat_do_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("while true do end")]
+    #[test_case("while true do break end")]
+    fn parse_stat_while_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("repeat until true")]
+    #[test_case("repeat break until true")]
+    fn parse_stat_repeat_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("if false then end")]
+    #[test_case("if false then else end")]
+    #[test_case("if false then elseif true then end")]
+    #[test_case("if false then elseif true then elseif true then else end")]
+    fn parse_stat_if_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("for name = true, 1 do end")]
+    #[test_case("for name = true, 1, 'thing' do break end")]
+    fn parse_stat_for_numeric(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("for var1 in 1 do end")]
+    #[test_case("for var1 in 1, 2, 3 do end")]
+    #[test_case("for var1, var2, var3 in 1 do end")]
+    #[test_case("for var1, var2, var3 in 1, 2, 3 do end")]
+    fn parse_stat_for_generic(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
 }

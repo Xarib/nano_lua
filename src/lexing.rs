@@ -71,11 +71,9 @@ impl<'a> Iterator for Lexer<'a> {
                 match current_char {
                     '"' => self.process_string('"'),
                     '\'' => self.process_string('\''),
-                    '[' => {
-                        match self.chars.peek() {
-                            Some('[') | Some('=') => self.process_multiline_string(),
-                            _ => self.process_token(),
-                        }
+                    '[' => match self.chars.peek() {
+                        Some('[') | Some('=') => self.process_multiline_string(),
+                        _ => self.process_token(),
                     },
                     current_char if current_char.is_digit(10) => self.process_number_like(),
                     current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(),
@@ -208,12 +206,10 @@ impl<'a> Lexer<'a> {
         loop {
             match self.chars.next() {
                 Some('\n') => todo!("error handling"),
-                Some('\\') => {
-                    match self.chars.next() {
-                        Some(c) => size += 1 + c.len_utf8(),
-                        None => (),
-                    }
-                }
+                Some('\\') => match self.chars.next() {
+                    Some(c) => size += 1 + c.len_utf8(),
+                    None => (),
+                },
                 Some(c) if c == current_delim => {
                     return Some(
                         self.create_lexeme(LexemeKind::StringLiteral(self.get_val(size + 1))),
@@ -238,7 +234,7 @@ impl<'a> Lexer<'a> {
                 Some('[') => {
                     size += 1;
                     break;
-                },
+                }
                 Some('=') => {
                     size += 1;
                     level += 1;
@@ -250,14 +246,13 @@ impl<'a> Lexer<'a> {
         let closing_delim = format!("]{}]", "=".repeat(level));
         let mut from = self.lex_start + closing_delim.len();
 
-
         if let Some("]]") = self.input.get(from..from + closing_delim.len()) {
             for _ in 0..level + 2 {
                 _ = self.chars.next().expect("error handling");
             }
-            return Some(
-                self.create_lexeme(LexemeKind::StringLiteral(self.get_val(size + closing_delim.len())))
-            );
+            return Some(self.create_lexeme(LexemeKind::StringLiteral(
+                self.get_val(size + closing_delim.len()),
+            )));
         }
 
         loop {
@@ -266,11 +261,11 @@ impl<'a> Lexer<'a> {
                     self.line += 1;
                     size += 1;
                     from += 1;
-                },
+                }
                 Some(c) => {
                     size += c.len_utf8();
                     from += c.len_utf8();
-                },
+                }
                 None => todo!("error handling"),
             };
             match self.input.get(from..from + closing_delim.len()) {
@@ -278,10 +273,10 @@ impl<'a> Lexer<'a> {
                     for _ in 0..level + 2 {
                         _ = self.chars.next().expect("error handling");
                     }
-                    return Some(
-                        self.create_lexeme(LexemeKind::StringLiteral(self.get_val(size + closing_delim.len())))
-                    );
-                },
+                    return Some(self.create_lexeme(LexemeKind::StringLiteral(
+                        self.get_val(size + closing_delim.len()),
+                    )));
+                }
                 None => todo!("error handling"),
                 _ => (),
             };
@@ -289,7 +284,7 @@ impl<'a> Lexer<'a> {
     }
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Debug, Clone, Copy)]
 pub enum LexemeKind<'a> {
     /// ^[a-zA-Z_][a-zA-Z_0-9]* and not a keyword
     Name(&'a str),
@@ -565,7 +560,10 @@ mod tests {
     #[test_case(" \n    \n   4", 4; "4 with new lines with space")]
     fn assign_correct_line_pos(input: &'static str, pos: usize) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.line_pos).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.line_pos)
+            .collect::<Vec<_>>();
 
         assert_eq!(1, values.len());
         assert_eq!(pos, values[0]);
@@ -588,5 +586,4 @@ mod tests {
         let lexer = Lexer::from("'\n'");
         let _values = lexer.into_iter().map(|lex| lex.line).collect::<Vec<_>>();
     }
-
 }

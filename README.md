@@ -32,6 +32,8 @@
 
 **Examples**
 
+All three of the examples use recursive decent. Generally these examples do not deviate much from the given [EBNF](https://www.lua.org/manual/5.4/manual.html#9) of the lua language. 
+They adhere to the EBNF because it simplifies building the AST.
 
 - https://github.com/franko/luajit-lang-toolkit
     - https://github.com/franko/luajit-lang-toolkit/blob/master/lang/parser.lua
