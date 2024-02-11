@@ -41,3 +41,107 @@ They adhere to the EBNF because it simplifies building the AST.
     - https://github.com/rochus-keller/LjTools/blob/master/LuaParser.cpp
 - https://github.com/mpeterv/luacheck/tree/master/src/luacheck
     - https://github.com/mpeterv/luacheck/blob/master/src/luacheck/parser.lua
+
+**Progress**
+- [x] block
+- [ ] stat
+- [x] attnamelist
+- [x] attrib
+- [x] retstat
+- [x] label
+- [x] funcname
+- [ ] varlist
+- [ ] var
+- [x] explist
+- [ ] exp
+- [ ] prefixexp
+- [ ] functioncall
+- [ ] args
+- [ ] functiondef
+- [x] funcbody
+- [x] parlist
+- [ ] tablconstructor
+- [ ] fieldlist
+- [ ] field
+- [ ] fieldsesp
+- [ ] binop
+- [ ] unop
+
+**Expression**
+```lua
+-- assignment
+
+foo = {}
+
+function fn()
+    return foo
+end
+
+foo[1], foo.a, fn().b, (fn()).c, (fn())['d'] = 1, 2, 3, 4, 5
+(fn())[2 - 1] = 21
+print(foo[1], foo.a, foo.b, foo.c, foo.d)
+-- (thing) = "z" invalid syntax
+
+a = {
+    b = {
+    },
+    
+    ["fn"] = function ()
+        return a
+    end,
+    
+    ["print"] = print
+}
+
+function fn_a()
+    return a
+end
+
+a['b'][1] = 11
+fn_a()['b'][2] = 12
+(fn_a())['b'].c = 'abc'
+print(a.b[1], a.b[2], a.b.c)
+
+function a1()
+    return function ()
+        return function ()
+            return a
+        end
+    end
+end
+
+a1()()().exmaple = "exmaple"
+a1()()()["test"] = "test"
+a1()()()["fn"]()["result1"] = "result1"
+(a1()()())["fn"]()["result2"] = "result2"
+print(a.exmaple, a.test, a.result1, a.result2)
+
+
+
+-- function call
+
+function p()
+    return print
+end
+
+p()("Hello, p!")
+p()("Hello, p!")
+
+-- currying
+
+function add(a)
+    return function (b)
+        return a + b
+    end
+end
+
+print(add(1)(2))
+
+a.print("-")
+a1()()()
+a1()()().print("--")
+a1()()()["print"]("---")
+a1()()():print("----") -- unholy
+(a1()()()).print() -- valid synstax: attempt to call a nil value
+(a1()()())["print"]() -- valid synstax: attempt to call a nil value
+```

@@ -49,12 +49,12 @@ where
     I: Iterator<Item = Lexeme<'a>>,
 {
     match lexer.next() {
-        Some(next) if kind_eqal(&next.kind, &expected) => (),
+        Some(next) if discriminant_eqal(&next.kind, &expected) => (),
         _ => todo!("error: unexpected token, expected {:?}", expected),
     }
 }
 
-fn kind_eqal(a: &LexemeKind, b: &LexemeKind) -> bool {
+fn discriminant_eqal(a: &LexemeKind, b: &LexemeKind) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
@@ -64,6 +64,10 @@ pub fn parse_top_block<'a, I: Iterator<Item = Lexeme<'a>>>(
 ) {
     loop {
         match lexer.peek() {
+            Some(peek) if peek.kind == LexemeKind::Fix("return") => {
+                parse_retstat(lexer, visitor);
+                break;
+            }
             Some(peek) => {
                 let kind = peek.kind;
                 parse_block_child(lexer, visitor, kind)
@@ -80,6 +84,10 @@ fn parse_block_in_stat<'a, I: Iterator<Item = Lexeme<'a>>>(
 ) {
     loop {
         match lexer.peek() {
+            Some(peek) if peek.kind == LexemeKind::Fix("return") => {
+                parse_retstat(lexer, visitor);
+                break;
+            }
             Some(peek) if terminator(peek.kind) => {
                 break;
             }
@@ -99,6 +107,7 @@ fn parse_block_child<'a, I: Iterator<Item = Lexeme<'a>>>(
 ) {
     match next_kind {
         LexemeKind::Fix(";") => parse_stat_semicolon(lexer, visitor),
+        LexemeKind::Fix("::") => parse_stat_label(lexer, visitor),
         LexemeKind::Fix("break") => parse_stat_break(lexer, visitor),
         LexemeKind::Fix("goto") => parse_stat_goto(lexer, visitor),
         LexemeKind::Fix("do") => parse_stat_do(lexer, visitor),
@@ -108,7 +117,7 @@ fn parse_block_child<'a, I: Iterator<Item = Lexeme<'a>>>(
         LexemeKind::Fix("for") => parse_stat_for(lexer, visitor),
         LexemeKind::Fix("function") => parse_stat_function(lexer, visitor),
         LexemeKind::Fix("local") => parse_stat_local(lexer, visitor),
-        _ => todo!("error"),
+        _ => parse_stat_assignment_or_functioncall(lexer, visitor),
     }
 }
 
@@ -121,11 +130,79 @@ fn parse_stat_semicolon<'a, I: Iterator<Item = Lexeme<'a>>>(
     _ = lexer.next(); // Safe, consume ";"
 }
 
+fn parse_stat_assignment_or_functioncall<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    // assignment: Name | prefix
+    // functioncall Name | prefix
+    // if "," or "=" -> assignment
+    // rest functioncall
+
+    loop {
+        match lexer.peek() {
+            Some(peek) if discriminant_eqal(&peek.kind, &LexemeKind::Name("")) => {
+                _ = lexer.next(); // Safe, consume "Name"
+            },
+            Some(peek) if peek.kind == LexemeKind::Fix("(") => {
+                parse_bracket_exp(lexer, visitor);
+            },
+            _ => todo!("prefix"),
+        }
+
+        match lexer.peek() {
+            Some(peek) => {
+                match peek.kind {
+                    LexemeKind::Fix(",") | LexemeKind::Fix("=") => {
+                        parse_stat_assignment(lexer, visitor);
+                        break;
+                    },
+                    _ => (),
+                }
+            },
+            None => todo!("maybe break"),
+        }
+    }
+}
+
+fn parse_stat_assignment<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    match lexer.next().unwrap().kind {
+        LexemeKind::Fix("=") => parse_explist(lexer, visitor),
+        LexemeKind::Fix(",") => {
+            parse_varlist(lexer, visitor);
+            next_with_exact_check(lexer, LexemeKind::Fix("="));
+            parse_explist(lexer, visitor);
+        },
+        _ => unreachable!()
+    }
+}
+
+fn parse_bracket_exp<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "("
+    parse_exp(lexer, visitor);
+    next_with_exact_check(lexer, LexemeKind::Fix(")"));
+}
+
 fn parse_stat_break<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
 ) {
     _ = lexer.next(); // Safe, consume "break"
+}
+
+fn parse_stat_label<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "::"
+    next_with_discriminant_check(lexer, LexemeKind::Name(""));
+    next_with_exact_check(lexer, LexemeKind::Fix("::"));
 }
 
 fn parse_stat_goto<'a, I: Iterator<Item = Lexeme<'a>>>(
@@ -241,7 +318,7 @@ fn parse_stat_for_generic<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
 ) {
-    parse_exp_list(lexer, visitor);
+    parse_explist(lexer, visitor);
     next_with_exact_check(lexer, LexemeKind::Fix("do"));
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("end")
@@ -333,10 +410,59 @@ fn parse_stat_local_var<'a, I: Iterator<Item = Lexeme<'a>>>(
     match lexer.peek() {
         Some(peek) if peek.kind == LexemeKind::Fix("=") => {
             _ = lexer.next(); // Safe, consume "="
-            parse_exp_list(lexer, visitor)
+            parse_explist(lexer, visitor)
         }
         _ => (),
     }
+}
+
+fn parse_retstat<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    _ = lexer.next(); // Safe, consume "return"
+    match lexer.peek() {
+        Some(peek) if peek.kind == LexemeKind::Fix(";") => {
+            _ = lexer.next(); // Safe, consume ";"
+        }
+        Some(_) => {
+            parse_explist(lexer, visitor);
+
+            match lexer.peek() {
+                Some(peek) if peek.kind == LexemeKind::Fix(";") => {
+                    _ = lexer.next(); // Safe, consume ";"
+                }
+                _ => (),
+            }
+        }
+        None => (),
+    }
+}
+
+fn parse_varlist<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    loop {
+        parse_var(lexer, visitor);
+
+        match lexer.peek() {
+            Some(peek) if peek.kind == LexemeKind::Fix(",") => {
+                _ = lexer.next(); // Safe, consume ","
+                continue;
+            }
+            None => todo!("error: unexpected end"),
+            _ => break,
+        }
+    }
+}
+
+fn parse_var<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) {
+    next_with_discriminant_check(lexer, LexemeKind::Name(""));
+    // TODO other
 }
 
 fn parse_name_list<'a, I: Iterator<Item = Lexeme<'a>>>(
@@ -349,21 +475,17 @@ fn parse_name_list<'a, I: Iterator<Item = Lexeme<'a>>>(
         count += 1;
 
         match lexer.peek() {
-            Some(peek) => {
-                match peek.kind {
-                    LexemeKind::Fix(",") => {
-                        _ = lexer.next(); // Safe, consume ","
-                        continue;
-                    }
-                    _ => break count,
-                }
+            Some(peek) if peek.kind == LexemeKind::Fix(",") => {
+                _ = lexer.next(); // Safe, consume ","
+                continue;
             }
             None => todo!("error: unexpected end"),
+            _ => break count,
         }
     }
 }
 
-fn parse_exp_list<'a, I: Iterator<Item = Lexeme<'a>>>(
+fn parse_explist<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
 ) {
@@ -408,7 +530,7 @@ fn parse_funcbody<'a, I: Iterator<Item = Lexeme<'a>>>(
             loop {
                 match lexer.next() {
                     Some(next) if next.kind == LexemeKind::Fix("...") => break,
-                    Some(next) if kind_eqal(&next.kind, &LexemeKind::Name("")) => (),
+                    Some(next) if discriminant_eqal(&next.kind, &LexemeKind::Name("")) => (),
                     _ => todo!("error"),
                 };
 
@@ -461,6 +583,23 @@ mod tests {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 
+    #[test_case("a = 1")]
+    #[test_case("a, b, c = 1, true, 'asdf'")]
+    fn parse_stat_assignment_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("print()")]
+    #[test_case("print('Hello, World!')")]
+    fn parse_stat_functioncall_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("::name::")]
+    fn parse_stat_label_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
     #[test_case("break")]
     fn parse_stat_break_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
@@ -500,7 +639,7 @@ mod tests {
 
     #[test_case("for name = true, 1 do end")]
     #[test_case("for name = true, 1, 'thing' do break end")]
-    fn parse_stat_for_numeric(input: &'static str) {
+    fn parse_stat_for_numeric_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 
@@ -508,7 +647,7 @@ mod tests {
     #[test_case("for var1 in 1, 2, 3 do end")]
     #[test_case("for var1, var2, var3 in 1 do end")]
     #[test_case("for var1, var2, var3 in 1, 2, 3 do end")]
-    fn parse_stat_for_generic(input: &'static str) {
+    fn parse_stat_for_generic_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 
@@ -518,7 +657,7 @@ mod tests {
     #[test_case("function f(a, b, ...) end"; "multiple variadic")]
     #[test_case("function f:z() end"; "colon end")]
     #[test_case("function f.g.h:z() end"; "dot name colon end")]
-    fn parse_stat_function(input: &'static str) {
+    fn parse_stat_function_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 
@@ -526,7 +665,7 @@ mod tests {
     #[test_case("local function f(...) end"; "empty variadic")]
     #[test_case("local function f(a, b) end"; "multiple")]
     #[test_case("local function f(a, b, ...) end"; "multiple variadic")]
-    fn parse_stat_local_function(input: &'static str) {
+    fn parse_stat_local_function_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 
@@ -538,7 +677,27 @@ mod tests {
     #[test_case("local x <const> = 1")]
     #[test_case("local x, y, z = 1, true, 'asdf'")]
     #[test_case("local x <close>, y <close>, z <const> = 1, true, 'asdf'")]
-    fn parse_stat_local_var(input: &'static str) {
+    fn parse_stat_local_var_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("return"; "void")]
+    #[test_case("return;"; "void semicolon")]
+    #[test_case("return true"; "one")]
+    #[test_case("return true;"; "one semicolon")]
+    #[test_case("return true, 1, 'asdf'"; "multiple")]
+    #[test_case("return true, 1, 'asdf';"; "multiple semicolon")]
+    fn parse_retstat_top_block_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("do return end"; "void")]
+    #[test_case("do return; end"; "void semicolon")]
+    #[test_case("do return true end"; "one")]
+    #[test_case("do return true; end"; "one semicolon")]
+    #[test_case("do return true, 1, 'asdf' end"; "multiple")]
+    #[test_case("do return true, 1, 'asdf'; end"; "multiple semicolon")]
+    fn parse_retstat_stat_block_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 }
