@@ -44,22 +44,22 @@ They adhere to the EBNF because it simplifies building the AST.
 
 **Progress**
 - [x] block
-- [ ] stat
-- [x] attnamelist
+- [x] stat
+- [x] attnamelist: inlined
 - [x] attrib
 - [x] retstat
 - [x] label
-- [x] funcname
-- [ ] varlist
-- [ ] var
+- [x] funcname: inlined
+- [x] varlist: different from EBNF
+- [x] var: different from EBNF
 - [x] explist
 - [ ] exp
-- [ ] prefixexp
-- [ ] functioncall
-- [ ] args
+- [x] prefixexp: different from EBNF
+- [x] functioncall: different from EBNF
+- [x] args: different from EBNF
 - [ ] functiondef
 - [x] funcbody
-- [x] parlist
+- [x] parlist: inlined
 - [ ] tablconstructor
 - [ ] fieldlist
 - [ ] field
@@ -117,6 +117,12 @@ a1()()()["fn"]()["result1"] = "result1"
 print(a.exmaple, a.test, a.result1, a.result2)
 
 
+b = nil
+function b1()
+    return b
+end
+--b1() = "a" invalid syntax
+print(b)
 
 -- function call
 
@@ -137,11 +143,30 @@ end
 
 print(add(1)(2))
 
+function other(a)
+    return function (b)
+        return print(a, b)
+    end
+end
+other("a")("b")
+
 a.print("-")
 a1()()()
 a1()()().print("--")
 a1()()()["print"]("---")
 a1()()():print("----") -- unholy
-(a1()()()).print() -- valid synstax: attempt to call a nil value
-(a1()()())["print"]() -- valid synstax: attempt to call a nil value
+; -- important or the next is treatet as fn args
+(a1()()()).print("-----") -- valid synstax: attempt to call a nil value
+; -- important or the next is treatet as fn args
+(a1()()())["print"]("------") -- valid synstax: attempt to call a nil value
+
+-- edge caseses
+
+multi_print("a")("b")
+multi_print"a""b"
+multi_print{}"b"
+multi_print"a"{}
+
+getTable"a".a = true
+getTable{}.a = true
 ```
