@@ -53,19 +53,19 @@ They adhere to the EBNF because it simplifies building the AST.
 - [x] varlist: different from EBNF
 - [x] var: different from EBNF
 - [x] explist
-- [ ] exp
+- [x] exp
 - [x] prefixexp: different from EBNF
 - [x] functioncall: different from EBNF
 - [x] args: different from EBNF
-- [ ] functiondef
+- [x] functiondef
 - [x] funcbody
 - [x] parlist: inlined
 - [ ] tablconstructor
 - [ ] fieldlist
 - [ ] field
 - [ ] fieldsesp
-- [ ] binop
-- [ ] unop
+- [x] binop
+- [x] unop
 
 **Expression**
 ```lua

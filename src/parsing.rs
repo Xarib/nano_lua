@@ -75,7 +75,7 @@ pub fn parse_top_block<'a, I: Iterator<Item = Lexeme<'a>>>(
     loop {
         match lexer.peek() {
             Some(peek) if peek.kind == LexemeKind::Fix("return") => {
-                parse_retstat(lexer, visitor);
+                parse_retstat(lexer, visitor, |_| false);
                 break;
             }
             Some(peek) => {
@@ -95,7 +95,7 @@ fn parse_block_in_stat<'a, I: Iterator<Item = Lexeme<'a>>>(
     loop {
         match lexer.peek() {
             Some(peek) if peek.kind == LexemeKind::Fix("return") => {
-                parse_retstat(lexer, visitor);
+                parse_retstat(lexer, visitor, terminator);
                 break;
             }
             Some(peek) if terminator(peek.kind) => {
@@ -166,93 +166,6 @@ fn parse_stat_assignment_or_functioncall<'a, I: Iterator<Item = Lexeme<'a>>>(
             }
         }
     }
-}
-
-/// Example assignment, one of the left side:
-///     - `foo[1], foo.a, fn().b, (fn()).c, (fn())['d'] = 1, 2, 3, 4, 5`
-///     - `a1()()()["fn"]()["result1"] = "result1"`
-///     - error `table() = {}`
-/// Example function call:
-///     - `(a1()()()).print("--")`
-///     - `a1()()()["print"]("---")`
-///     - `a1()()():print("----")`
-///     - error `fn().a`
-fn parse_exp_main<'a, I: Iterator<Item = Lexeme<'a>>>(
-    lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
-) -> bool {
-    // Prefix ::= "Name" or "(exp)"
-    match lexer.peek() {
-        Some(peek) if discriminant_eqal(&peek.kind, &LexemeKind::Name("")) => {
-            _ = lexer.next(); // Safe, consume "Name"
-        }
-        Some(peek) if peek.kind == LexemeKind::Fix("(") => {
-            _ = lexer.next(); // Safe, consume "("
-            parse_exp(lexer, visitor);
-            next_with_exact_check(lexer, LexemeKind::Fix(")"));
-        }
-        _ => todo!("error"),
-    }
-
-    let mut arg_last = false;
-
-    loop {
-        match lexer.peek() {
-            Some(peek) => {
-                match peek.kind {
-                    LexemeKind::Fix(".") => {
-                        arg_last = false;
-                        _ = lexer.next(); // Safe, consume "."
-                        next_with_discriminant_check(lexer, LexemeKind::Name(""));
-                        // if args next loop
-                    }
-                    LexemeKind::Fix(":") => {
-                        arg_last = false;
-                        _ = lexer.next(); // Safe, consume ":"
-                        next_with_discriminant_check(lexer, LexemeKind::Name(""));
-                    }
-                    LexemeKind::Fix("[") => {
-                        arg_last = false;
-                        _ = lexer.next(); // Safe, consume "["
-                        parse_exp(lexer, visitor);
-                        next_with_exact_check(lexer, LexemeKind::Fix("]"));
-                    }
-                    // treat every following (..) as a fn call
-                    // https://www.lua.org/manual/5.4/manual.html#3.3.1
-                    LexemeKind::Fix("(") => {
-                        arg_last = true;
-                        _ = lexer.next(); // Safe, consume "("
-                        match lexer.peek() {
-                            Some(peek) if peek.kind == LexemeKind::Fix(")") => (),
-                            _ => parse_explist(lexer, visitor),
-                        }
-                        next_with_exact_check(lexer, LexemeKind::Fix(")"));
-                    }
-                    // WHAT IN THE ACTUAL FUCK!!
-                    // - `print"Hello, World!"`
-                    // - `multi_print"a""b"`
-                    // - `getTable"a".a`
-                    LexemeKind::StringLiteral(_) => {
-                        arg_last = true;
-                        _ = lexer.next(); // Safe, consume "Name"
-                    }
-                    // - `print{}`
-                    // - `multi_print{}{}`
-                    // - `getTable{}.a`
-                    LexemeKind::Fix("{") => {
-                        arg_last = true;
-                        _ = lexer.next(); // Safe, consume "{"
-                        next_with_exact_check(lexer, LexemeKind::Fix("}"));
-                        // TODO table constructor
-                    }
-                    _ => break,
-                }
-            }
-            None => break,
-        }
-    }
-
-    arg_last
 }
 
 fn parse_stat_assignment_varlist<'a, I: Iterator<Item = Lexeme<'a>>>(
@@ -520,12 +433,15 @@ fn parse_stat_local_var<'a, I: Iterator<Item = Lexeme<'a>>>(
 fn parse_retstat<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
+    terminator: fn(LexemeKind) -> bool,
 ) {
     _ = lexer.next(); // Safe, consume "return"
     match lexer.peek() {
+        None => (),
         Some(peek) if peek.kind == LexemeKind::Fix(";") => {
             _ = lexer.next(); // Safe, consume ";"
         }
+        Some(peek) if terminator(peek.kind) => (),
         Some(_) => {
             parse_explist(lexer, visitor);
 
@@ -536,7 +452,6 @@ fn parse_retstat<'a, I: Iterator<Item = Lexeme<'a>>>(
                 _ => (),
             }
         }
-        None => (),
     }
 }
 
@@ -560,6 +475,95 @@ fn parse_name_list<'a, I: Iterator<Item = Lexeme<'a>>>(
     }
 }
 
+// ------ EXP ------
+
+/// Example assignment, one of the left side:
+///     - `foo[1], foo.a, fn().b, (fn()).c, (fn())['d'] = 1, 2, 3, 4, 5`
+///     - `a1()()()["fn"]()["result1"] = "result1"`
+///     - error `table() = {}`
+/// Example function call:
+///     - `(a1()()()).print("--")`
+///     - `a1()()()["print"]("---")`
+///     - `a1()()():print("----")`
+///     - error `fn().a`
+fn parse_exp_main<'a, I: Iterator<Item = Lexeme<'a>>>(
+    lexer: &mut Peekable<I>,
+    visitor: &impl ParserVisitor,
+) -> bool {
+    // Prefix ::= "Name" or "(exp)"
+    match lexer.peek() {
+        Some(peek) if discriminant_eqal(&peek.kind, &LexemeKind::Name("")) => {
+            _ = lexer.next(); // Safe, consume "Name"
+        }
+        Some(peek) if peek.kind == LexemeKind::Fix("(") => {
+            _ = lexer.next(); // Safe, consume "("
+            parse_exp(lexer, visitor);
+            next_with_exact_check(lexer, LexemeKind::Fix(")"));
+        }
+        _ => todo!("error"),
+    }
+
+    let mut arg_last = false;
+
+    loop {
+        match lexer.peek() {
+            Some(peek) => {
+                match peek.kind {
+                    LexemeKind::Fix(".") => {
+                        arg_last = false;
+                        _ = lexer.next(); // Safe, consume "."
+                        next_with_discriminant_check(lexer, LexemeKind::Name(""));
+                        // if args next loop
+                    }
+                    LexemeKind::Fix(":") => {
+                        arg_last = false;
+                        _ = lexer.next(); // Safe, consume ":"
+                        next_with_discriminant_check(lexer, LexemeKind::Name(""));
+                    }
+                    LexemeKind::Fix("[") => {
+                        arg_last = false;
+                        _ = lexer.next(); // Safe, consume "["
+                        parse_exp(lexer, visitor);
+                        next_with_exact_check(lexer, LexemeKind::Fix("]"));
+                    }
+                    // treat every following (..) as a fn call
+                    // https://www.lua.org/manual/5.4/manual.html#3.3.1
+                    LexemeKind::Fix("(") => {
+                        arg_last = true;
+                        _ = lexer.next(); // Safe, consume "("
+                        match lexer.peek() {
+                            Some(peek) if peek.kind == LexemeKind::Fix(")") => (),
+                            _ => parse_explist(lexer, visitor),
+                        }
+                        next_with_exact_check(lexer, LexemeKind::Fix(")"));
+                    }
+                    // WHAT IN THE ACTUAL FUCK!!
+                    // - `print"Hello, World!"`
+                    // - `multi_print"a""b"`
+                    // - `getTable"a".a`
+                    LexemeKind::StringLiteral(_) => {
+                        arg_last = true;
+                        _ = lexer.next(); // Safe, consume "Name"
+                    }
+                    // - `print{}`
+                    // - `multi_print{}{}`
+                    // - `getTable{}.a`
+                    LexemeKind::Fix("{") => {
+                        arg_last = true;
+                        _ = lexer.next(); // Safe, consume "{"
+                        next_with_exact_check(lexer, LexemeKind::Fix("}"));
+                        // TODO table constructor
+                    }
+                    _ => break,
+                }
+            }
+            None => break,
+        }
+    }
+
+    arg_last
+}
+
 fn parse_explist<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
@@ -581,11 +585,75 @@ fn parse_exp<'a, I: Iterator<Item = Lexeme<'a>>>(
     lexer: &mut Peekable<I>,
     visitor: &impl ParserVisitor,
 ) {
-    // TODO implemnt
-    let lex = match lexer.next() {
-        Some(lex) => lex,
-        None => todo!("error: unexpected"),
-    };
+    loop {
+        let peek = match lexer.peek() {
+            Some(peek) => peek,
+            None => todo!("error"),
+        };
+
+        match peek.kind {
+            LexemeKind::Fix("{") => {
+                // TODO table
+                _ = lexer.next(); // Safe, consume "{"
+                next_with_exact_check(lexer, LexemeKind::Fix("}"));
+            }
+            LexemeKind::Fix("function") => {
+                _ = lexer.next(); // Safe, consume "function"
+                parse_funcbody(lexer, visitor);
+            }
+            LexemeKind::Fix("nil")
+            | LexemeKind::Fix("true")
+            | LexemeKind::Fix("false")
+            | LexemeKind::Number(_)
+            | LexemeKind::StringLiteral(_)
+            | LexemeKind::Fix("...") => {
+                _ = lexer.next(); // Safe, consume
+            }
+            // unop
+            LexemeKind::Fix("-")
+            | LexemeKind::Fix("not")
+            | LexemeKind::Fix("#")
+            | LexemeKind::Fix("~") => {
+                _ = lexer.next(); // Safe, consume unop
+                continue;
+            }
+            _ => _ = parse_exp_main(lexer, visitor),
+        }
+
+        let peek = match lexer.peek() {
+            Some(peek) => peek,
+            None => break,
+        };
+
+        // maybe binop
+        match peek.kind {
+            LexemeKind::Fix("+")
+            | LexemeKind::Fix("-")
+            | LexemeKind::Fix("*")
+            | LexemeKind::Fix("/")
+            | LexemeKind::Fix("//")
+            | LexemeKind::Fix("^")
+            | LexemeKind::Fix("%")
+            | LexemeKind::Fix("&")
+            | LexemeKind::Fix("~")
+            | LexemeKind::Fix("|")
+            | LexemeKind::Fix(">>")
+            | LexemeKind::Fix("<<")
+            | LexemeKind::Fix("..")
+            | LexemeKind::Fix("<")
+            | LexemeKind::Fix("<=")
+            | LexemeKind::Fix(">")
+            | LexemeKind::Fix(">=")
+            | LexemeKind::Fix("==")
+            | LexemeKind::Fix("~=")
+            | LexemeKind::Fix("and")
+            | LexemeKind::Fix("or") => {
+                _ = lexer.next(); // Safe, consume binop
+                continue;
+            }
+            _ => break,
+        }
+    }
 }
 
 fn parse_funcbody<'a, I: Iterator<Item = Lexeme<'a>>>(
@@ -799,6 +867,77 @@ mod tests {
     #[test_case("do return true, 1, 'asdf' end"; "multiple")]
     #[test_case("do return true, 1, 'asdf'; end"; "multiple semicolon")]
     fn parse_retstat_stat_block_no_error(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("a = nil")]
+    #[test_case("a = false")]
+    #[test_case("a = true")]
+    #[test_case("a = Numeral")]
+    #[test_case("a = 'string'")]
+    #[test_case("a = ...")]
+    #[test_case("a = function() end")]
+    #[test_case("a = b"; "name")]
+    #[test_case("a = b(1)"; "name function")]
+    #[test_case("a = b.c(1)"; "name dot name function")]
+    #[test_case("a = (1)"; "prefix")]
+    #[test_case("b = {}")]
+    fn parse_exp_single(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("a = -b"; "minus 1")]
+    #[test_case("a = ---b"; "minus 3")]
+    #[test_case("a = not b"; "not 1")]
+    #[test_case("a = not not not b"; "not 3")]
+    #[test_case("a = #b"; "# 1")]
+    #[test_case("a = ###b"; "# 3")]
+    #[test_case("a = ~b"; "tilde 1")]
+    #[test_case("a = ~~~b"; "tilde 3")]
+    fn parse_exp_unop(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("a1 = 1 + 2")]
+    #[test_case("a2 = 1 - 2")]
+    #[test_case("a3 = 1 * 2")]
+    #[test_case("a4 = 1 / 2")]
+    #[test_case("a5 = 1 // 2")]
+    #[test_case("a6 = 1 ^ 2")]
+    #[test_case("a7 = 1 % 2")]
+    #[test_case("a8 = 1 & 2")]
+    #[test_case("a9 = 1 ~ 2")]
+    #[test_case("a10 = 1 | 2")]
+    #[test_case("a11 = 1 >> 2")]
+    #[test_case("a12 = 1 << 2")]
+    #[test_case("a13 = 1 .. 2")]
+    #[test_case("a14 = 1 < 2")]
+    #[test_case("a15 = 1 <= 2")]
+    #[test_case("a16 = 1 > 2")]
+    #[test_case("a17 = 1 >= 2")]
+    #[test_case("a18 = 1 == 2")]
+    #[test_case("a19 = 1 ~= 2")]
+    #[test_case("a20 = 1 and 2")]
+    #[test_case("a21 = 1 or 2")]
+    fn parse_exp_binop(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("a = (1)")]
+    #[test_case("a = (((3)))")]
+    fn parse_exp_nesting(input: &'static str) {
+        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+    }
+
+    #[test_case("a = 3 * --(1 + 2)")]
+    #[test_case("a = foo(bar(baz(thing, 12)), 'as')")]
+    #[test_case("a = 'str1 ['..tostring(op)..'] str2'")]
+    #[test_case("a = self[3] or 0")]
+    #[test_case("a[#a + 1] = #b.code + 1")]
+    #[test_case("myTable[math.random(1, 10)] = math.sqrt(25)")]
+    #[test_case("myTable[i] = i % 2 == 0 and 'even' or 'odd'")]
+    #[test_case("myTable['key' .. i] = 'value' .. i")]
+    fn parse_exp_mixed(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
 }
