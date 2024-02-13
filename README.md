@@ -60,10 +60,10 @@ They adhere to the EBNF because it simplifies building the AST.
 - [x] functiondef
 - [x] funcbody
 - [x] parlist: inlined
-- [ ] tablconstructor
-- [ ] fieldlist
-- [ ] field
-- [ ] fieldsesp
+- [x] tablconstructor
+- [x] fieldlist: inlined
+- [x] field: inlined
+- [x] fieldsesp: inlined
 - [x] binop
 - [x] unop
 
