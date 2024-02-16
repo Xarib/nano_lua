@@ -798,14 +798,14 @@ mod tests {
     #[test_case("fn()['a'] = 1"; "fn table return with index")]
     #[test_case("foo['a']['a'] = 1"; "table with multi index")]
     #[test_case("fn()['a']['a'] = 1"; "fn table return with multi index")]
-    // TODO exp with multiple lexemes and prefix exp
-    // #[test_case("(fn()).a = 1"; "fn table return in bracket")]
-    // #[test_case("(fn())[1] = 1"; "fn table return in bracket with angle bracket")]
+    #[test_case("(fn()).a = 1"; "fn table return in bracket")]
+    #[test_case("(fn())[1] = 1"; "fn table return in bracket with angle bracket")]
     #[test_case("a1()()().exmaple = 1"; "edge case 1")]
     #[test_case("a1()()()['test'] = 2"; "edge case 2")]
     #[test_case("a1()()()['fn']()['result1'] = 3"; "edge case 3")]
     #[test_case("getTable'a'.a = true"; "edge case 4")]
     #[test_case("getTable{}.a = true"; "edge case 5")]
+    #[test_case("(fn())[2 - 1] = 21"; "edge case 6")]
     fn parse_stat_assignment_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
@@ -824,7 +824,7 @@ mod tests {
     #[test_case("multi_print{}{}"; "edge case 7")]
     #[test_case("multi_print'a'{}"; "edge case 8")]
     #[test_case("multi_print{}'b'"; "edge case 9")]
-    // TODO exp with multiple lexemes and prefix exp
+    #[test_case("(a1()()()).print('-----')"; "edge case 10")]
     fn parse_stat_functioncall_no_error(input: &'static str) {
         parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
     }
@@ -952,7 +952,7 @@ mod tests {
     }
 
     #[test_case("a = -b"; "minus 1")]
-    #[test_case("a = ---b"; "minus 3")]
+    #[test_case("a = - - -b"; "minus 3")] // spacing because of comment
     #[test_case("a = not b"; "not 1")]
     #[test_case("a = not not not b"; "not 3")]
     #[test_case("a = #b"; "# 1")]

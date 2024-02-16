@@ -48,38 +48,54 @@ impl<'a> Iterator for Lexer<'a> {
     type Item = Lexeme<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.chars.next() {
-            None => None,
-            Some(mut current_char) => {
-                while current_char.is_whitespace() {
-                    if current_char == '\n' {
-                        self.line += 1;
-                        self.line_start = self.lex_start + 1;
+        let mut current_char = match self.chars.next() {
+            Some(c) => c,
+            None => return None,
+        };
+
+        loop {
+            while current_char.is_whitespace() {
+                if current_char == '\n' {
+                    self.line += 1;
+                    self.line_start = self.lex_start + 1;
+                }
+
+                current_char = match self.chars.next() {
+                    Some(c) => {
+                        self.lex_start += 1;
+                        c
                     }
-
-                    current_char = match self.chars.next() {
-                        Some(c) => {
-                            self.lex_start += 1;
-                            c
-                        }
-                        None => return None,
-                    };
-                }
-
-                // Non whitespace from here
-
-                match current_char {
-                    '"' => self.process_string('"'),
-                    '\'' => self.process_string('\''),
-                    '[' => match self.chars.peek() {
-                        Some('[') | Some('=') => self.process_multiline_string(),
-                        _ => self.process_token(),
-                    },
-                    current_char if current_char.is_digit(10) => self.process_number_like(),
-                    current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(),
-                    _ => self.process_word_like(),
-                }
+                    None => return None,
+                };
             }
+
+            if current_char != '-' {
+                break;
+            }
+
+            match self.chars.peek() {
+                Some('-') => (),
+                _ => return self.process_token(),
+            };
+
+            match self.process_comment() {
+                Some(c) => current_char = c,
+                None => return None,
+            };
+        }
+
+        // Non whitespace from here
+
+        match current_char {
+            '"' => self.process_string('"'),
+            '\'' => self.process_string('\''),
+            '[' => match self.chars.peek() {
+                Some('[') | Some('=') => self.process_multiline_string(),
+                _ => self.process_token(),
+            },
+            current_char if current_char.is_digit(10) => self.process_number_like(),
+            current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(),
+            _ => self.process_word_like(),
         }
     }
 }
@@ -112,7 +128,7 @@ impl<'a> Lexer<'a> {
 
         self.lex_start = self.input.len();
 
-        return lex;
+        lex
     }
 
     /// Staring from current char
@@ -183,7 +199,7 @@ impl<'a> Lexer<'a> {
                 Some('"') | Some('\'') => {
                     return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
                 }
-                // No use of get_val because of mutual borrow error.
+                // No use of get_val because of borrow error.
                 Some(_)
                     if !RESERVED_TOKENS
                         .contains(&self.input[self.lex_start..self.lex_start + size + 1]) =>
@@ -279,6 +295,110 @@ impl<'a> Lexer<'a> {
                 }
                 None => todo!("error handling"),
                 _ => (),
+            };
+        }
+    }
+
+    fn process_comment(&mut self) -> Option<char> {
+        _ = self.chars.next(); // Skip "-"
+        let mut size: usize = 2; // "--"
+
+        let mut level = 0;
+
+        let next = match self.chars.next() {
+            Some(c) => c,
+            None => return None,
+        };
+
+        size += next.len_utf8();
+
+        match next {
+            '[' => {
+                loop {
+                    match self.chars.next() {
+                        Some('[') => {
+                            size += 1;
+                            break;
+                        }
+                        Some('=') => {
+                            size += 1;
+                            level += 1;
+                        }
+                        Some('\n') => {
+                            self.line += 1;
+                            self.lex_start += size + 1;
+                            self.line_start = self.lex_start;
+                            return self.chars.next();
+                        }
+                        Some(c) => {
+                            size += c.len_utf8();
+                            return self.process_single_line_comment(size);
+                        }
+                        None => return None,
+                    };
+                }
+                self.process_multi_line_comment(size, level)
+            }
+            '\n' => {
+                self.line += 1;
+                self.lex_start += size;
+                self.line_start = self.lex_start;
+                self.chars.next()
+            }
+            _ => self.process_single_line_comment(size),
+        }
+    }
+
+    fn process_single_line_comment(&mut self, mut size: usize) -> Option<char> {
+        loop {
+            let next = match self.chars.next() {
+                Some(c) => {
+                    size += c.len_utf8();
+                    c
+                }
+                None => break,
+            };
+
+            if next == '\n' {
+                self.line += 1;
+                break;
+            }
+        }
+
+        self.lex_start += size;
+        self.line_start = self.lex_start;
+        self.chars.next()
+    }
+
+    fn process_multi_line_comment(&mut self, mut size: usize, level: usize) -> Option<char> {
+        let closing_delim = format!("]{}]", "=".repeat(level));
+        let delim_len = closing_delim.len();
+        let mut from = self.lex_start + closing_delim.len();
+
+        loop {
+            match self.input.get(from..from + delim_len) {
+                Some(seq) if seq == closing_delim => {
+                    for _ in 0..level {
+                        _ = self.chars.next().expect("error handling");
+                    }
+
+                    self.lex_start += size + level;
+                    return self.chars.next();
+                }
+                None => return None,
+                _ => (),
+            };
+            match self.chars.next() {
+                Some('\n') => {
+                    self.line += 1;
+                    size += 1;
+                    from += 1;
+                }
+                Some(c) => {
+                    size += c.len_utf8();
+                    from += c.len_utf8();
+                }
+                None => return None,
             };
         }
     }
@@ -553,11 +673,56 @@ mod tests {
         assert!(sequence_equal(&expected, &values));
     }
 
+    #[test_case("--\n1", &[LexemeKind::Number("1")]; "one line empty")]
+    #[test_case("--   \n   1", &[LexemeKind::Number("1")]; "one line empty with space")]
+    #[test_case("-- comment\n1", &[LexemeKind::Number("1")]; "one line")]
+    #[test_case("--[ a\n1", &[LexemeKind::Number("1")]; "one line edge case 1")]
+    #[test_case("--[ [\n1", &[LexemeKind::Number("1")]; "one line edge case 2")]
+    #[test_case("--[= [\n1", &[LexemeKind::Number("1")]; "one line edge case 3")]
+    #[test_case("--[ =[\n1", &[LexemeKind::Number("1")]; "one line edge case 4")]
+    #[test_case("--[\n1", &[LexemeKind::Number("1")]; "one line edge case 5")]
+    #[test_case("--[=\n1", &[LexemeKind::Number("1")]; "one line edge case 6")]
+    #[test_case("--[[]]\n1", &[LexemeKind::Number("1")]; "multi line on a slingle line")]
+    #[test_case("--[[\nasdf\n\nasdf]]\n1", &[LexemeKind::Number("1")]; "multi line on multiple line")]
+    #[test_case("--[=[\nasdf]]\n\nasdf]=]\n1", &[LexemeKind::Number("1")]; "multi line with equal")]
+    fn skip_comments_with_content_after(input: &'static str, expected: &[LexemeKind]) {
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test_case("1--", &[LexemeKind::Number("1")]; "one line empty")]
+    #[test_case("1--   \n", &[LexemeKind::Number("1")]; "one line empty with space")]
+    #[test_case("1-- comment", &[LexemeKind::Number("1")]; "one line")]
+    #[test_case("1--[ a", &[LexemeKind::Number("1")]; "one line edge case 1")]
+    #[test_case("1--[ [", &[LexemeKind::Number("1")]; "one line edge case 2")]
+    #[test_case("1--[= [", &[LexemeKind::Number("1")]; "one line edge case 3")]
+    #[test_case("1--[ =[", &[LexemeKind::Number("1")]; "one line edge case 4")]
+    #[test_case("1--[", &[LexemeKind::Number("1")]; "one line edge case 5")]
+    #[test_case("1--[=", &[LexemeKind::Number("1")]; "one line edge case 6")]
+    #[test_case("1--[[]]", &[LexemeKind::Number("1")]; "multi line on a slingle line")]
+    #[test_case("1--[[\nasdf\n\nasdf]]", &[LexemeKind::Number("1")]; "multi line on multiple line")]
+    #[test_case("1--[=[\nasdf]]\n\nasdf]=]", &[LexemeKind::Number("1")]; "multi line with equal")]
+    fn skip_comments_with_no_content_after(input: &'static str, expected: &[LexemeKind]) {
+        let lexer = Lexer::from(input);
+        let values = lexer.into_iter().map(|lex| lex.kind).collect::<Vec<_>>();
+
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
     #[test_case("1", 1; "1 no newline")]
     #[test_case("   4", 4; "4 no newline")]
     #[test_case(" \n\n1", 1; "1 with new lines")]
     #[test_case("\n\n   4", 4; "4 with new lines")]
     #[test_case(" \n    \n   4", 4; "4 with new lines with space")]
+    #[test_case("--\n 2", 2; "single line comment empty")]
+    #[test_case("--c\n 2", 2; "single line comment")]
+    #[test_case("--[\n 2", 2; "single line comment edge case")]
+    #[test_case("--[[]]\n  3", 3; "multiline line comment")]
+    #[test_case("--[[]]7", 7; "multiline line comment no newline")]
     fn assign_correct_line_pos(input: &'static str, pos: usize) {
         let lexer = Lexer::from(input);
         let values = lexer
@@ -573,6 +738,10 @@ mod tests {
     #[test_case(" 1\n 2\n3", 3; "2 new lines")]
     #[test_case("'1\\n 1 \\n' \n 2", 2; "do not count escaped newlines in string")]
     #[test_case("[[1 \n2 \\n 2]] \n 3", 3; "do count newlines but not escaped newlines in multiline string")]
+    #[test_case("1 --\n 2", 2; "single line comment empty")]
+    #[test_case("1 --c\n 2", 2; "single line comment")]
+    #[test_case("1 --[\n 2", 2; "single line comment edge case")]
+    #[test_case("1 --[[\n2\n3]] 3", 3; "multiline line comment")]
     fn assign_correct_line(input: &'static str, pos: usize) {
         let lexer = Lexer::from(input);
         let values = lexer.into_iter().map(|lex| lex.line).collect::<Vec<_>>();
