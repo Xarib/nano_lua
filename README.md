@@ -170,3 +170,36 @@ multi_print"a"{}
 getTable"a".a = true
 getTable{}.a = true
 ```
+
+### Error handling
+**Lexing**
+
+Notes:
+- The lexer should not throw errors. It must have no say whether the given input has syntax errors.
+- Currently there are panics.
+    - Single line string: When there is a newline.
+    - Multi line string: When the delimiter is faulty or the ending delimiter is not found.
+
+This is fixable but without [gen fn](https://github.com/rust-lang/rfcs/pull/3513) the implementaion would be a PITA + unreadable.
+The following example is hard to implement:
+```
+s = [==
+[content]==]
+```
+In this case the lexer should Create: Name("s"), Fix("="), Fix("["), Fix("=="), Fix("["), ...
+When encountering `\n` the lexer must return Name("[") and Fix("==") simultaniously but `next()` only allows for one.
+
+This should be implementable:
+StringLiteral(&'a str) needs to be split into: 
+- Fix(...) for " and ' 
+- MultiLineStringDelim(level)
+- StringContent(),
+
+TODO 
+- [ ]: Split StringLiteral.
+- [ ]: Remove panics.
+
+**Parsing**
+
+TODO 
+- [ ]: Return result

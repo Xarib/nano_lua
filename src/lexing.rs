@@ -412,6 +412,7 @@ pub enum LexemeKind<'a> {
     Number(&'a str),
     /// Primarly to preserve spacing and lines.
     /// Includes string delimiters.
+    /// Split this when gen fn are available.
     StringLiteral(&'a str),
     /// Anything thath is a fixed char or string sequence in the grammar. nil | false | + | ... | end | and co.
     /// Takes the biggest variant possible
@@ -614,7 +615,7 @@ mod tests {
 
     #[test_matrix(
         ["\u{0022}", "\u{0027}"],
-        ["content", "ä", "😂", "  should\\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend"]
+        ["content", "ä", "ℝ", "😂", "  should\\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend"]
     )]
     fn lex_string_preserve_content(delimiter: &'static str, content: &'static str) {
         let input = format!("{delimiter}{content}{delimiter}");
@@ -629,7 +630,7 @@ mod tests {
 
     #[test_matrix(
         [0, 2],
-        ["content", "ä", "😂", "  should\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend"]
+        ["content", "ä", "ℝ", "😂", "  should\\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend"]
     )]
     fn lex_multiline_string_preserve_content(level: usize, content: &'static str) {
         let level_str = "=".repeat(level);
