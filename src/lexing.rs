@@ -27,13 +27,13 @@ static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
 #[derive(Error, Debug)]
 pub enum LexingError<'a> {
     #[error("'{content}' is not a valid name. At line: {line}, pos: {pos}")]
-    InvalidNameFormat{
+    InvalidNameFormat {
         content: &'a str,
         line: usize,
         pos: usize,
     },
     #[error("'{content}' is not a valid number. At line: {line}, pos: {pos}")]
-    InvalidNumberFormat{
+    InvalidNumberFormat {
         content: &'a str,
         line: usize,
         pos: usize,
@@ -93,10 +93,12 @@ impl<'a> Iterator for Lexer<'a> {
             match self.chars.peek() {
                 Some('-') => (),
                 // _ => return self.process_token(),
-                _ => return match self.process_token(){
-                    None => None,
-                    Some(lex) => Some(Ok(lex))
-                },
+                _ => {
+                    return match self.process_token() {
+                        None => None,
+                        Some(lex) => Some(Ok(lex)),
+                    }
+                }
             };
 
             match self.process_comment() {
@@ -120,8 +122,8 @@ impl<'a> Iterator for Lexer<'a> {
         };
 
         match lex {
+            Some(lex) => Some(Ok(lex)),
             None => None,
-            Some(lex) => Some(Ok(lex))
         }
     }
 }
@@ -482,7 +484,10 @@ mod tests {
     #[test_case("  word  ", &[LexemeKind::Name("word")]; "single word space around")]
     fn lex_single_word(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -494,7 +499,10 @@ mod tests {
     #[test_case("  one   two  ", &[LexemeKind::Name("one"), LexemeKind::Name("two")]; "words space around")]
     fn lex_multi_word(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -513,7 +521,10 @@ mod tests {
     #[test_case("  1   +  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("+"), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_1_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -532,7 +543,10 @@ mod tests {
     #[test_case("  1   ==  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_2_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -551,7 +565,10 @@ mod tests {
     #[test_case("  1   ...  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_token_3_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -570,7 +587,10 @@ mod tests {
     #[test_case("  1   ===  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("=="), LexemeKind::Fix("="), LexemeKind::Number("2")]; "in between with space around")]
     fn lex_always_biggest_possible(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -589,7 +609,10 @@ mod tests {
     #[test_case("  a   \"content\"  b  ", &[LexemeKind::Name("a"), LexemeKind::StringLiteral("\"content\""), LexemeKind::Name("b")]; "in between with space around")]
     fn lex_string_with_double_quote_around_letters(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -611,7 +634,10 @@ mod tests {
         expected: &[LexemeKind],
     ) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -633,7 +659,10 @@ mod tests {
         expected: &[LexemeKind],
     ) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -648,7 +677,10 @@ mod tests {
         let expected = [LexemeKind::StringLiteral(&input)];
 
         let lexer = Lexer::from(&input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -664,7 +696,10 @@ mod tests {
         let expected = [LexemeKind::StringLiteral(&input)];
 
         let lexer = Lexer::from(&input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -675,7 +710,10 @@ mod tests {
     #[test_case("'\\f'", &[LexemeKind::StringLiteral("'\\f'")]; "escape other chars")]
     fn lex_string_preserve_escapeings(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -685,7 +723,10 @@ mod tests {
     #[test_case("function", &[LexemeKind::Fix("function")]; "keyword 'function'")]
     fn keyword_is_lexeme_kind_fix(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -694,7 +735,10 @@ mod tests {
     #[test_case("=😂", &[LexemeKind::Fix("="), LexemeKind::Name("😂")]; "escape other chars")]
     fn lex_edge_case(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -714,7 +758,10 @@ mod tests {
     #[test_case("--[=[\nasdf]]\n\nasdf]=]\n1", &[LexemeKind::Number("1")]; "multi line with equal")]
     fn skip_comments_with_content_after(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -734,7 +781,10 @@ mod tests {
     #[test_case("1--[=[\nasdf]]\n\nasdf]=]", &[LexemeKind::Number("1")]; "multi line with equal")]
     fn skip_comments_with_no_content_after(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").kind).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
 
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
@@ -771,7 +821,10 @@ mod tests {
     #[test_case("1 --[[\n2\n3]] 3", 3; "multiline line comment")]
     fn assign_correct_line(input: &'static str, pos: usize) {
         let lexer = Lexer::from(input);
-        let values = lexer.into_iter().map(|lex| lex.expect("no error").line).collect::<Vec<_>>();
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").line)
+            .collect::<Vec<_>>();
 
         assert_eq!(pos, *values.last().unwrap());
     }
@@ -780,6 +833,9 @@ mod tests {
     #[should_panic]
     fn disallow_newline_in_one_line_string() {
         let lexer = Lexer::from("'\n'");
-        let _values = lexer.into_iter().map(|lex| lex.expect("no error").line).collect::<Vec<_>>();
+        let _values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").line)
+            .collect::<Vec<_>>();
     }
 }
