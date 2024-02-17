@@ -1,6 +1,11 @@
+use thiserror::Error;
 use std::iter::Peekable;
 
 use crate::lexing::{Lexeme, LexemeKind};
+
+#[derive(Error, Debug)]
+pub enum ParsingError {
+}
 
 /// Essentially a collection of callback functions
 /// Default implementation must be always NOP
@@ -780,7 +785,11 @@ mod tests {
     #[test]
     fn api_allow_any_lexeme_iterator() {
         parse_top_block(&mut [].into_iter().peekable(), &NopVisitor::new());
-        parse_top_block(&mut Lexer::from("").peekable(), &NopVisitor::new());
+
+        let mut lexer = Lexer::from("")
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     // ------ STAT ------
@@ -788,7 +797,11 @@ mod tests {
     #[test_case(";"; "single semicolon")]
     #[test_case(";;;"; "multiple semicolons")]
     fn parse_stat_semicolon_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = 1"; "name")]
@@ -807,7 +820,11 @@ mod tests {
     #[test_case("getTable{}.a = true"; "edge case 5")]
     #[test_case("(fn())[2 - 1] = 21"; "edge case 6")]
     fn parse_stat_assignment_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("print()"; "empty arg")]
@@ -826,41 +843,69 @@ mod tests {
     #[test_case("multi_print{}'b'"; "edge case 9")]
     #[test_case("(a1()()()).print('-----')"; "edge case 10")]
     fn parse_stat_functioncall_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("::name::")]
     fn parse_stat_label_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("break")]
     fn parse_stat_break_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("goto example")]
     #[test_case("goto anyName")]
     fn parse_stat_goto_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("do end")]
     #[test_case("do break end")]
     fn parse_stat_do_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("while true do end")]
     #[test_case("while true do break end")]
     fn parse_stat_while_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("repeat until true")]
     #[test_case("repeat break until true")]
     fn parse_stat_repeat_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("if false then end")]
@@ -868,13 +913,21 @@ mod tests {
     #[test_case("if false then elseif true then end")]
     #[test_case("if false then elseif true then elseif true then else end")]
     fn parse_stat_if_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("for name = true, 1 do end")]
     #[test_case("for name = true, 1, 'thing' do break end")]
     fn parse_stat_for_numeric_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("for var1 in 1 do end")]
@@ -882,7 +935,11 @@ mod tests {
     #[test_case("for var1, var2, var3 in 1 do end")]
     #[test_case("for var1, var2, var3 in 1, 2, 3 do end")]
     fn parse_stat_for_generic_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("function f() end"; "empty")]
@@ -892,7 +949,11 @@ mod tests {
     #[test_case("function f:z() end"; "colon end")]
     #[test_case("function f.g.h:z() end"; "dot name colon end")]
     fn parse_stat_function_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("local function f() end"; "empty")]
@@ -900,7 +961,11 @@ mod tests {
     #[test_case("local function f(a, b) end"; "multiple")]
     #[test_case("local function f(a, b, ...) end"; "multiple variadic")]
     fn parse_stat_local_function_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("local x")]
@@ -912,7 +977,11 @@ mod tests {
     #[test_case("local x, y, z = 1, true, 'asdf'")]
     #[test_case("local x <close>, y <close>, z <const> = 1, true, 'asdf'")]
     fn parse_stat_local_var_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("return"; "void")]
@@ -922,7 +991,11 @@ mod tests {
     #[test_case("return true, 1, 'asdf'"; "multiple")]
     #[test_case("return true, 1, 'asdf';"; "multiple semicolon")]
     fn parse_retstat_top_block_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("do return end"; "void")]
@@ -932,7 +1005,11 @@ mod tests {
     #[test_case("do return true, 1, 'asdf' end"; "multiple")]
     #[test_case("do return true, 1, 'asdf'; end"; "multiple semicolon")]
     fn parse_retstat_stat_block_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = nil")]
@@ -948,7 +1025,11 @@ mod tests {
     #[test_case("a = (1)"; "prefix")]
     #[test_case("b = {}")]
     fn parse_exp_single_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = -b"; "minus 1")]
@@ -960,7 +1041,11 @@ mod tests {
     #[test_case("a = ~b"; "tilde 1")]
     #[test_case("a = ~~~b"; "tilde 3")]
     fn parse_exp_unop_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a1 = 1 + 2")]
@@ -985,13 +1070,21 @@ mod tests {
     #[test_case("a20 = 1 and 2")]
     #[test_case("a21 = 1 or 2")]
     fn parse_exp_binop_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = (1)")]
     #[test_case("a = (((3)))")]
     fn parse_exp_nesting_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = 3 * ~-(1 + 2)")]
@@ -1003,7 +1096,11 @@ mod tests {
     #[test_case("myTable[i] = i % 2 == 0 and 'even' or 'odd'")]
     #[test_case("myTable['key' .. i] = 'value' .. i")]
     fn parse_exp_mixed_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 
     #[test_case("a = {}"; "empty")]
@@ -1018,6 +1115,10 @@ mod tests {
     #[test_case("a = {a, b, c = 1, 'a', 3 / 3,}"; "mixed")]
     #[test_case("a = {b = { c = {}}, {{{}}}}"; "nested")]
     fn parse_table_no_error(input: &'static str) {
-        parse_top_block(&mut Lexer::from(input).peekable(), &NopVisitor::new());
+        let mut lexer = Lexer::from(input)
+            .filter_map(|lex| Some(lex.expect("no error")))
+            .peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new());
     }
 }

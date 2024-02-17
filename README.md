@@ -175,7 +175,8 @@ getTable{}.a = true
 **Lexing**
 
 Notes:
-- The lexer should not throw errors. It must have no say whether the given input has syntax errors.
+- The lexer should only throw errors when there a issues within a lexeme. It must have no say whether the given input has syntax errors.
+- Lexeme content validation is not implemented.
 - Currently there are panics.
     - Single line string: When there is a newline.
     - Multi line string: When the delimiter is faulty or the ending delimiter is not found.
@@ -196,6 +197,7 @@ StringLiteral(&'a str) needs to be split into:
 - StringContent(),
 
 TODO 
+- [ ]: Lexeme content validation.
 - [ ]: Split StringLiteral.
 - [ ]: Remove panics.
 
