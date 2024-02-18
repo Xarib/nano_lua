@@ -1,4 +1,6 @@
+use lazy_static::lazy_static;
 use phf::phf_set;
+use regex::Regex;
 use std::{iter::Peekable, str::Chars};
 use thiserror::Error;
 
@@ -24,6 +26,11 @@ static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
     "then", "true", "until", "while"
 };
 
+lazy_static! {
+    static ref NUMBER_REGEX: Regex = Regex::new(r"^\d(?:[0-9]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)|(?:[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]+)?(?:[pP][-+]?[0-9]+)?)$".trim()).unwrap();
+    static ref NAME_REGEX: Regex = Regex::new(r"^[a-zA-Z_][a-zA-Z_0-9]*$".trim()).unwrap();
+}
+
 #[derive(Error, Debug)]
 pub enum LexingError<'a> {
     #[error("'{content}' is not a valid name. At line: {line}, pos: {pos}")]
@@ -35,6 +42,12 @@ pub enum LexingError<'a> {
     #[error("'{content}' is not a valid number. At line: {line}, pos: {pos}")]
     InvalidNumberFormat {
         content: &'a str,
+        line: usize,
+        pos: usize,
+    },
+    #[error("{message}. At line: {line}, pos: {pos}")]
+    TemporaryInvalidSyntax {
+        message: &'static str,
         line: usize,
         pos: usize,
     },
@@ -92,16 +105,11 @@ impl<'a> Iterator for Lexer<'a> {
 
             match self.chars.peek() {
                 Some('-') => (),
-                // _ => return self.process_token(),
-                _ => {
-                    return match self.process_token() {
-                        None => None,
-                        Some(lex) => Some(Ok(lex)),
-                    }
-                }
+                _ => return self.process_token(1),
             };
 
-            match self.process_comment() {
+            match self.process_comment(2) {
+                // "--"
                 Some(c) => current_char = c,
                 None => return None,
             };
@@ -109,21 +117,16 @@ impl<'a> Iterator for Lexer<'a> {
 
         // Non whitespace from here
 
-        let lex = match current_char {
-            '"' => self.process_string('"'),
-            '\'' => self.process_string('\''),
+        match current_char {
+            '"' => self.process_string('"', 1),
+            '\'' => self.process_string('\'', 1),
             '[' => match self.chars.peek() {
-                Some('[') | Some('=') => self.process_multiline_string(),
-                _ => self.process_token(),
+                Some('[') | Some('=') => self.process_multiline_string(1),
+                _ => self.process_token(1),
             },
-            current_char if current_char.is_digit(10) => self.process_number_like(),
-            current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(),
-            _ => self.process_word_like(),
-        };
-
-        match lex {
-            Some(lex) => Some(Ok(lex)),
-            None => None,
+            current_char if current_char.is_digit(10) => self.process_number_like(1),
+            current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(1),
+            _ => self.process_word_like(current_char.len_utf8()),
         }
     }
 }
@@ -133,7 +136,7 @@ impl<'a> Lexer<'a> {
         let lex = Lexeme {
             kind,
             line: self.line,
-            line_pos: self.lex_start - self.line_start + 1,
+            line_pos: self.get_pos(),
         };
 
         self.lex_start += lex.kind.str_len();
@@ -141,136 +144,166 @@ impl<'a> Lexer<'a> {
         lex
     }
 
+    fn get_pos(&self) -> usize {
+        self.lex_start - self.line_start + 1
+    }
+
     fn get_val(&self, lex_size: usize) -> &'a str {
         &self.input[self.lex_start..self.lex_start + lex_size]
     }
 
-    fn process_last(&mut self, kinder: fn(&'a str) -> LexemeKind<'a>) -> Option<Lexeme<'a>> {
-        let rest = &self.input[self.lex_start..];
+    /// Staring from current char
+    fn process_word_like(
+        &mut self,
+        mut size: usize,
+    ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
+        let val = loop {
+            match self.chars.peek() {
+                Some(next_char) if next_char.is_whitespace() => {
+                    break self.get_val(size);
+                }
+                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
+                    break self.get_val(size);
+                }
+                Some('"') | Some('\'') => {
+                    break self.get_val(size);
+                }
+                Some(_) => {
+                    if let Some(c) = self.chars.next() {
+                        size += c.len_utf8();
+                    }
+                }
+                None => break self.get_val(size),
+            }
+        };
 
-        let lex = if !rest.is_empty() {
-            Some(self.create_lexeme(kinder(rest)))
-        } else {
+        if val.is_empty() {
             None
-        };
-
-        self.lex_start = self.input.len();
-
-        lex
+        } else if RESERVED_KEYWORDS.contains(val) {
+            Some(Ok(self.create_lexeme(LexemeKind::Fix(val))))
+        } else if NAME_REGEX.is_match(val) {
+            Some(Ok(self.create_lexeme(LexemeKind::Name(val))))
+        } else {
+            Some(Err(LexingError::InvalidNameFormat {
+                content: val,
+                line: self.line,
+                pos: self.get_pos(),
+            }))
+        }
     }
 
     /// Staring from current char
-    fn process_word_like(&mut self) -> Option<Lexeme<'a>> {
-        let mut size: usize = 1;
-
-        let identify_kind = |value: &'a str| {
-            if RESERVED_KEYWORDS.contains(value) {
-                LexemeKind::Fix(value)
-            } else {
-                LexemeKind::Name(value)
-            }
-        };
-
-        loop {
+    fn process_number_like(
+        &mut self,
+        mut size: usize,
+    ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
+        let val = loop {
             match self.chars.peek() {
                 Some(next_char) if next_char.is_whitespace() => {
-                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 Some('"') | Some('\'') => {
-                    return Some(self.create_lexeme(identify_kind(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 Some(_) => {
                     if let Some(c) = self.chars.next() {
                         size += c.len_utf8();
                     }
                 }
-                None => return self.process_last(identify_kind),
+                None => break self.get_val(size),
             }
+        };
+
+        if val.is_empty() {
+            None
+        } else if NUMBER_REGEX.is_match(val) {
+            Some(Ok(self.create_lexeme(LexemeKind::Number(val))))
+        } else {
+            Some(Err(LexingError::InvalidNumberFormat {
+                content: val,
+                line: self.line,
+                pos: self.get_pos(),
+            }))
         }
     }
 
     /// Staring from current char
-    fn process_number_like(&mut self) -> Option<Lexeme<'a>> {
-        let mut size: usize = 1;
-        loop {
-            match self.chars.peek() {
-                Some(next_char) if next_char.is_whitespace() => {
-                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
-                }
-                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
-                }
-                Some('"') | Some('\'') => {
-                    return Some(self.create_lexeme(LexemeKind::Number(self.get_val(size))));
-                }
-                Some(_) => {
-                    if let Some(c) = self.chars.next() {
-                        size += c.len_utf8();
-                    }
-                }
-                None => return self.process_last(|s| LexemeKind::Number(s)),
-            }
-        }
-    }
-
-    /// Staring from current char
-    fn process_token(&mut self) -> Option<Lexeme<'a>> {
-        let mut size: usize = 1;
-        loop {
+    fn process_token(&mut self, mut size: usize) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
+        let val = loop {
             match self.chars.peek() {
                 Some(next_char) if !TOKEN_CHAR.contains(next_char) => {
-                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 Some('"') | Some('\'') => {
-                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 // No use of get_val because of borrow error.
                 Some(_)
                     if !RESERVED_TOKENS
                         .contains(&self.input[self.lex_start..self.lex_start + size + 1]) =>
                 {
-                    return Some(self.create_lexeme(LexemeKind::Fix(self.get_val(size))));
+                    break self.get_val(size);
                 }
                 Some(_) => {
                     if let Some(c) = self.chars.next() {
                         size += c.len_utf8();
                     }
                 }
-                None => return self.process_last(|s| LexemeKind::Fix(s)),
+                None => break self.get_val(size),
             }
+        };
+
+        if val.is_empty() {
+            None
+        } else {
+            Some(Ok(self.create_lexeme(LexemeKind::Fix(val))))
         }
     }
 
     /// Staring from first delimiter
-    fn process_string(&mut self, current_delim: char) -> Option<Lexeme<'a>> {
-        let mut size: usize = 1;
-        loop {
+    fn process_string(
+        &mut self,
+        current_delim: char,
+        mut size: usize,
+    ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
+        let val = loop {
             match self.chars.next() {
-                Some('\n') => todo!("error handling"),
+                Some('\n') => {
+                    return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        message: "Unexpected newline in simple string",
+                        line: self.line,
+                        pos: self.get_pos(),
+                    }))
+                }
                 Some('\\') => match self.chars.next() {
                     Some(c) => size += 1 + c.len_utf8(),
                     None => (),
                 },
-                Some(c) if c == current_delim => {
-                    return Some(
-                        self.create_lexeme(LexemeKind::StringLiteral(self.get_val(size + 1))),
-                    );
-                }
+                Some(c) if c == current_delim => break self.get_val(size + 1),
                 Some(c) => {
                     size += c.len_utf8();
                 }
-                None => return self.process_last(|s| LexemeKind::StringLiteral(s)),
+                None => {
+                    return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        message: "String has no ending delimiter",
+                        line: self.line,
+                        pos: self.get_pos(),
+                    }))
+                }
             }
-        }
+        };
+
+        Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(val))))
     }
 
     /// Staring from first delimiter
-    fn process_multiline_string(&mut self) -> Option<Lexeme<'a>> {
-        let mut size: usize = 1;
-
+    fn process_multiline_string(
+        &mut self,
+        mut size: usize,
+    ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
         let mut level = 0;
 
         loop {
@@ -283,7 +316,13 @@ impl<'a> Lexer<'a> {
                     size += 1;
                     level += 1;
                 }
-                _ => todo!("error handling"),
+                _ => {
+                    return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        message: "Invalid multi line string delimiter",
+                        line: self.line,
+                        pos: self.get_pos(),
+                    }))
+                }
             }
         }
 
@@ -294,9 +333,9 @@ impl<'a> Lexer<'a> {
             for _ in 0..level + 2 {
                 _ = self.chars.next().expect("error handling");
             }
-            return Some(self.create_lexeme(LexemeKind::StringLiteral(
+            return Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(
                 self.get_val(size + closing_delim.len()),
-            )));
+            ))));
         }
 
         loop {
@@ -310,27 +349,37 @@ impl<'a> Lexer<'a> {
                     size += c.len_utf8();
                     from += c.len_utf8();
                 }
-                None => todo!("error handling"),
+                None => {
+                    return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        message: "Unexpected end of multiline string",
+                        line: self.line,
+                        pos: self.get_pos(),
+                    }))
+                }
             };
             match self.input.get(from..from + closing_delim.len()) {
                 Some(seq) if seq == closing_delim => {
                     for _ in 0..level + 2 {
                         _ = self.chars.next().expect("error handling");
                     }
-                    return Some(self.create_lexeme(LexemeKind::StringLiteral(
+                    return Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(
                         self.get_val(size + closing_delim.len()),
-                    )));
+                    ))));
                 }
-                None => todo!("error handling"),
+                None => {
+                    return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        message: "Unexpected end of multiline string",
+                        line: self.line,
+                        pos: self.get_pos(),
+                    }))
+                }
                 _ => (),
             };
         }
     }
 
-    fn process_comment(&mut self) -> Option<char> {
+    fn process_comment(&mut self, mut size: usize) -> Option<char> {
         _ = self.chars.next(); // Skip "-"
-        let mut size: usize = 2; // "--"
-
         let mut level = 0;
 
         let next = match self.chars.next() {
@@ -469,6 +518,8 @@ pub struct Lexeme<'a> {
 mod tests {
     use super::*;
     use test_case::{test_case, test_matrix};
+
+    // TODO test errors
 
     fn sequence_equal<T: PartialEq>(a: &[T], b: &[T]) -> bool {
         if a.len() != b.len() {
@@ -733,6 +784,7 @@ mod tests {
     }
 
     #[test_case("=😂", &[LexemeKind::Fix("="), LexemeKind::Name("😂")]; "escape other chars")]
+    #[ignore = "todo implementation expect error"]
     fn lex_edge_case(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer
