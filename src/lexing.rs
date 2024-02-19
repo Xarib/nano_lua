@@ -279,8 +279,27 @@ impl<'a> Lexer<'a> {
                     }))
                 }
                 Some('\\') => match self.chars.next() {
+                    Some('\n') => {
+                        size += 1 + 1; // \ and \n
+                        self.line += 1;
+                    }
+                    Some('z') => {
+                        return Some(Err(LexingError::TemporaryInvalidSyntax {
+                            message: "'\\z' is not yet supported",
+                            line: self.line,
+                            pos: self.get_pos(),
+                        }))
+                    }
+                    Some('\r') => match self.chars.next() {
+                        Some('\n') => {
+                            size += 1 + 1 + 1; // \ and \r and \n
+                            self.line += 1;
+                        }
+                        Some(_) => todo!("look how lua handles this"),
+                        None => size += 1,
+                    }
                     Some(c) => size += 1 + c.len_utf8(),
-                    None => (),
+                    None => size += 1,
                 },
                 Some(c) if c == current_delim => break self.get_val(size + 1),
                 Some(c) => {
@@ -770,7 +789,10 @@ mod tests {
     #[test_case("\' \", \\\", \\' \'", &[LexemeKind::StringLiteral("\' \", \\\", \\' \'")]; "single quote")]
     #[test_case("\" ', \\', \\\" \"", &[LexemeKind::StringLiteral("\" ', \\', \\\" \"")]; "double quote")]
     #[test_case("'\\f'", &[LexemeKind::StringLiteral("'\\f'")]; "escape other chars")]
+    #[test_case("'foo\\\nbar'", &[LexemeKind::StringLiteral("'foo\\\nbar'")]; "escape newline")]
+    #[test_case("'foo\\\r\nbar'", &[LexemeKind::StringLiteral("'foo\\\r\nbar'")]; "escape newline with carriage return")]
     fn lex_string_preserve_escapeings(input: &'static str, expected: &[LexemeKind]) {
+        println!("{}", input);
         let lexer = Lexer::from(input);
         let values = lexer
             .into_iter()
@@ -882,6 +904,8 @@ mod tests {
     #[test_case("1 --c\n 2", 2; "single line comment")]
     #[test_case("1 --[\n 2", 2; "single line comment edge case")]
     #[test_case("1 --[[\n2\n3]] 3", 3; "multiline line comment")]
+    #[test_case("'1\\\n2'", 2; "escape newline")]
+    #[test_case("'1\\\r\n2'", 2; "escape newline with carriage return")]
     fn assign_correct_line(input: &'static str, pos: usize) {
         let lexer = Lexer::from(input);
         let values = lexer
