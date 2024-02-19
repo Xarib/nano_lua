@@ -17,16 +17,37 @@ impl<'a> From<LexingError<'a>> for Error<'a> {
     }
 }
 
+impl<'a> From<ParsingError<'a>> for Error<'a> {
+    fn from(e: ParsingError<'a>) -> Self {
+        Error::ParsingError(e)
+    }
+}
+
 impl<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>> From<I> for Error<'a> {
     fn from(mut lexer: I) -> Self {
         Error::from(lexer.next().unwrap().unwrap_err())
     }
 }
 
+// TODO get correct positions.
 #[derive(thiserror::Error, Debug)]
 pub enum ParsingError<'a> {
-    #[error("s")]
-    TODO(&'a str),
+    #[error("Unexpected end of input. Expected lexeme")]
+    EndOfInput,
+    #[error("{message}")]
+    UnexpectedLexeme { message: String, found: Lexeme<'a> },
+    #[error("{message}")]
+    AssignToFunction { message: String },
+    #[error("{message}")]
+    FunctionNoArgs { message: String },
+}
+
+fn err_msg_location(lexeme: &Lexeme) -> String {
+    format!("At line: {}", lexeme.line)
+}
+
+fn err_msg_expected<const N: usize>(expected: [LexemeKind; N]) -> String {
+    format!("[{}]", expected.map(|lex| lex.to_string()).join(" or "))
 }
 
 /// Essentially a collection of callback functions
@@ -71,12 +92,15 @@ where
 {
     match lexer.next() {
         Some(Ok(next)) if next.kind == expected => Ok(()),
-        Some(Ok(next)) => todo!(
-            "error: unexpected lexeme, expected: {:?}, got: {:?}",
-            expected,
-            next
-        ),
-        None => todo!("error: expected lexeme"),
+        Some(Ok(next)) => Err(Error::from(ParsingError::UnexpectedLexeme {
+            message: format!(
+                "Invalid input. Expected {}. {}",
+                err_msg_expected([expected]),
+                err_msg_location(&next)
+            ),
+            found: next,
+        })),
+        None => Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(e)) => Err(Error::from(e)),
     }
 }
@@ -90,12 +114,15 @@ where
 {
     match lexer.next() {
         Some(Ok(next)) if discriminant_eqal(&next.kind, &expected) => Ok(()),
-        Some(Ok(next)) => todo!(
-            "error: unexpected discriminant, expected: {:?}, got: {:?}",
-            expected,
-            next
-        ),
-        None => todo!("error: expected lexeme"),
+        Some(Ok(next)) => Err(Error::from(ParsingError::UnexpectedLexeme {
+            message: format!(
+                "Invalid input. Expected {}. {}",
+                err_msg_expected([expected]),
+                err_msg_location(&next)
+            ),
+            found: next,
+        })),
+        None => Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(e)) => Err(Error::from(e)),
     }
 }
@@ -140,7 +167,7 @@ fn parse_block_in_stat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>
                 let kind = peek.kind;
                 parse_block_child(lexer, visitor, kind)?
             }
-            None => todo!("error: Expected lexeme"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
@@ -188,20 +215,35 @@ fn parse_stat_assignment_or_functioncall<
     match lexer.peek() {
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
             if arg_last {
-                todo!("error arg last");
+                let next = lexer.next().unwrap().unwrap();
+                return Err(Error::from(ParsingError::AssignToFunction {
+                    message: format!(
+                        "Cannot assign to function call. {}",
+                        err_msg_location(&next)
+                    ),
+                }));
             }
             parse_stat_assignment_varlist(lexer, visitor)
         }
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("=") => {
             if arg_last {
-                todo!("error arg last");
+                let next = lexer.next().unwrap().unwrap();
+                return Err(Error::from(ParsingError::AssignToFunction {
+                    message: format!(
+                        "Cannot assign to function call. {}",
+                        err_msg_location(&next)
+                    ),
+                }));
             }
             parse_stat_assignment_eq_explist(lexer, visitor)
         }
         // is fn call
         Some(Ok(_)) | None => {
             if !arg_last {
-                todo!("error not arg last");
+                let next = lexer.next().unwrap().unwrap();
+                return Err(Error::from(ParsingError::FunctionNoArgs {
+                    message: format!("Function has missing args. {}", err_msg_location(&next)),
+                }));
             } else {
                 Ok(())
             }
@@ -219,7 +261,10 @@ fn parse_stat_assignment_varlist<'a, I: Iterator<Item = Result<Lexeme<'a>, Lexin
         let arg_last = parse_exp_main_with_prefix(lexer, visitor)?;
 
         if arg_last {
-            todo!("error arg last")
+            // TODO fix me
+            return Err(Error::from(ParsingError::AssignToFunction {
+                message: format!("Cannot assign to function call. {}", 0),
+            }));
         }
 
         match lexer.peek() {
@@ -231,7 +276,16 @@ fn parse_stat_assignment_varlist<'a, I: Iterator<Item = Result<Lexeme<'a>, Lexin
                 return parse_stat_assignment_eq_explist(lexer, visitor);
             }
             None => return Ok(()),
-            Some(Ok(_)) => todo!("error"),
+            Some(Ok(_)) => {
+                let next = lexer.next().unwrap().unwrap();
+                return Err(Error::from(ParsingError::UnexpectedLexeme {
+                    message: format!(
+                        "Expected assignment to one ore more variables. {}",
+                        err_msg_location(&next)
+                    ),
+                    found: next,
+                }));
+            }
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
@@ -345,9 +399,15 @@ fn parse_stat_for<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
         Some(Ok(next)) => match (count, next.kind) {
             (1, LexemeKind::Fix("=")) => parse_stat_for_numeric(lexer, visitor),
             (_, LexemeKind::Fix("in")) => parse_stat_for_generic(lexer, visitor),
-            _ => todo!("error"),
+            _ => Err(Error::from(ParsingError::UnexpectedLexeme {
+                message: format!(
+                    "Expected either a numerical or generic for loop. {}",
+                    err_msg_location(&next)
+                ),
+                found: next,
+            })),
         },
-        None => todo!("error"),
+        None => return Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(e)) => return Err(Error::from(e)),
     }
 }
@@ -366,7 +426,7 @@ fn parse_stat_for_numeric<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<
             parse_exp(lexer, visitor)
         }
         Some(Ok(_)) => Ok(()),
-        None => todo!("error"),
+        None => return Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(_)) => return Err(Error::from(lexer)),
     }
 }
@@ -408,7 +468,7 @@ fn parse_stat_function<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>
                     _ => break,
                 }
             }
-            None => todo!("error: unexpected end"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
@@ -520,7 +580,7 @@ fn parse_name_list<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
                 continue;
             }
             Some(Ok(_)) => break Ok(count),
-            None => todo!("error: unexpected end"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
@@ -552,7 +612,17 @@ fn parse_exp_main_with_prefix<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingEr
             parse_exp(lexer, visitor)?;
             next_with_exact_check(lexer, LexemeKind::Fix(")"))?;
         }
-        Some(Ok(_)) | None => todo!("error"),
+        Some(Ok(_)) => {
+            let next = lexer.next().unwrap().unwrap();
+            return Err(Error::from(ParsingError::UnexpectedLexeme {
+                message: format!(
+                    "Expected either name or prefix (...). {}",
+                    err_msg_location(&next)
+                ),
+                found: next,
+            }));
+        }
+        None => return Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(_)) => return Err(Error::from(lexer)),
     }
 
@@ -649,7 +719,7 @@ fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
     loop {
         let peek = match lexer.peek() {
             Some(Ok(peek)) => peek,
-            None => todo!("error"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         };
 
@@ -733,7 +803,16 @@ fn parse_funcbody<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
                 match lexer.next() {
                     Some(Ok(next)) if next.kind == LexemeKind::Fix("...") => break,
                     Some(Ok(next)) if discriminant_eqal(&next.kind, &LexemeKind::Name("")) => (),
-                    Some(Ok(_)) | None => todo!("error"),
+                    Some(Ok(next)) => {
+                        return Err(Error::from(ParsingError::UnexpectedLexeme {
+                            message: format!(
+                                "Expected either name or spread \"...\". {}",
+                                err_msg_location(&next)
+                            ),
+                            found: next,
+                        }))
+                    }
+                    None => return Err(Error::from(ParsingError::EndOfInput)),
                     Some(Err(e)) => return Err(Error::from(e)),
                 };
 
@@ -745,12 +824,22 @@ fn parse_funcbody<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
                     Some(Ok(peek)) if peek.kind == LexemeKind::Fix(")") => {
                         break;
                     }
-                    Some(Ok(_)) | None => todo!("error"),
+                    Some(Ok(_)) => {
+                        let next = lexer.next().unwrap().unwrap();
+                        return Err(Error::from(ParsingError::UnexpectedLexeme {
+                            message: format!(
+                                "Expected another argument or closing bracket. {}",
+                                err_msg_location(&next)
+                            ),
+                            found: next,
+                        }));
+                    }
+                    None => return Err(Error::from(ParsingError::EndOfInput)),
                     Some(Err(_)) => return Err(Error::from(lexer)),
                 }
             }
         }
-        None => todo!("error"),
+        None => return Err(Error::from(ParsingError::EndOfInput)),
         Some(Err(_)) => return Err(Error::from(lexer)),
     };
 
@@ -770,7 +859,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
     loop {
         let peek = match lexer.peek() {
             Some(Ok(peek)) => peek,
-            None => todo!("error"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         };
 
@@ -789,7 +878,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
 
                 let peek = match lexer.peek() {
                     Some(Ok(peek)) => peek,
-                    None => todo!("error"),
+                    None => return Err(Error::from(ParsingError::EndOfInput)),
                     Some(Err(_)) => return Err(Error::from(lexer)),
                 };
 
@@ -810,7 +899,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
         // fieldsep
         let peek = match lexer.peek() {
             Some(Ok(peek)) => peek,
-            None => todo!("error"),
+            None => return Err(Error::from(ParsingError::EndOfInput)),
             Some(Err(_)) => return Err(Error::from(lexer)),
         };
 
@@ -820,7 +909,16 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
                 next_with_no_check(lexer)?; // Safe, consume "fieldsep"
                 continue;
             }
-            _ => todo!("error"),
+            _ => {
+                let next = lexer.next().unwrap().unwrap();
+                return Err(Error::from(ParsingError::UnexpectedLexeme {
+                    message: format!(
+                        "Expected another field or closing curly bracket. {}",
+                        err_msg_location(&next)
+                    ),
+                    found: next,
+                }));
+            }
         }
     }
 

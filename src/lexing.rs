@@ -1,7 +1,7 @@
 use lazy_static::lazy_static;
 use phf::phf_set;
 use regex::Regex;
-use std::{iter::Peekable, str::Chars};
+use std::{fmt::Display, iter::Peekable, str::Chars};
 use thiserror::Error;
 
 static TOKEN_CHAR: phf::Set<char> = phf_set! {
@@ -503,6 +503,17 @@ impl LexemeKind<'_> {
             LexemeKind::Number(s) => s.len(),
             LexemeKind::StringLiteral(s) => s.len(),
             LexemeKind::Fix(s) => s.len(),
+        }
+    }
+}
+
+impl Display for LexemeKind<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LexemeKind::Name(s) => write!(f, "Name"),
+            LexemeKind::Number(s) => write!(f, "Number"),
+            LexemeKind::StringLiteral(_) => write!(f, "String Literal"),
+            LexemeKind::Fix(s) => write!(f, "{}", s),
         }
     }
 }
