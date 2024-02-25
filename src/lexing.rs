@@ -27,8 +27,12 @@ static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
 };
 
 lazy_static! {
-    static ref NUMBER_REGEX: Regex = Regex::new(r"^\d(?:[0-9]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)|(?:[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]+)?(?:[pP][-+]?[0-9]+)?)$".trim()).unwrap();
-    static ref NAME_REGEX: Regex = Regex::new(r"^[a-zA-Z_][a-zA-Z_0-9]*$".trim()).unwrap();
+    static ref NUMBER_REGEX: Regex = Regex::new(r"^\d(?:[0-9]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)|(?:[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]+)?(?:[pP][-+]?[0-9]+)?)$").unwrap();
+    // Allowes "."
+    static ref DECIMAL_REGEX: Regex = Regex::new(r"^(?:[0-9]*(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?)$").unwrap();
+    // Allowes "0x."
+    static ref HEX_REGEX: Regex = Regex::new(r"^0[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]*)?(?:[pP][-+]?[0-9]+)?$").unwrap();
+    static ref NAME_REGEX: Regex = Regex::new(r"^[a-zA-Z_][a-zA-Z_0-9]*$").unwrap();
 }
 
 #[derive(Error, Debug)]
@@ -124,6 +128,10 @@ impl<'a> Iterator for Lexer<'a> {
                 Some('[') | Some('=') => self.process_multiline_string(1),
                 _ => self.process_token(1),
             },
+            '.' => match self.chars.peek() {
+                Some(c) if c.is_digit(10) => self.process_number_like(1),
+                Some(_) | None => self.process_token(1),
+            }
             current_char if current_char.is_digit(10) => self.process_number_like(1),
             current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(1),
             _ => self.process_word_like(current_char.len_utf8()),
@@ -193,19 +201,36 @@ impl<'a> Lexer<'a> {
     }
 
     /// Staring from current char
+    /// Numbers have no space between
     fn process_number_like(
         &mut self,
         mut size: usize,
     ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
+        let mut exponent_mode = false;
         let val = loop {
             match self.chars.peek() {
+                Some('"') | Some('\'') => {
+                    break self.get_val(size);
+                }
                 Some(next_char) if next_char.is_whitespace() => {
                     break self.get_val(size);
                 }
-                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    break self.get_val(size);
+                Some('.') => {
+                    let c = self.chars.next().expect("peeked");
+                    size += c.len_utf8();
                 }
-                Some('"') | Some('\'') => {
+                Some('e') | Some('E') | Some('p') | Some('P') => {
+                    exponent_mode = true;
+                    let c = self.chars.next().expect("peeked");
+                    size += c.len_utf8();
+                    continue;
+                }
+                Some('+') | Some('-') if exponent_mode => {
+                    // false is set at end of loop
+                    let c = self.chars.next().expect("peeked");
+                    size += c.len_utf8();
+                }
+                Some(next_char) if TOKEN_CHAR.contains(next_char) => {
                     break self.get_val(size);
                 }
                 Some(_) => {
@@ -215,19 +240,27 @@ impl<'a> Lexer<'a> {
                 }
                 None => break self.get_val(size),
             }
+
+            exponent_mode = false;
         };
 
-        if val.is_empty() {
-            None
-        } else if NUMBER_REGEX.is_match(val) {
-            Some(Ok(self.create_lexeme(LexemeKind::Number(val))))
-        } else {
-            Some(Err(LexingError::InvalidNumberFormat {
-                content: val,
-                line: self.line,
-                pos: self.get_pos(),
-            }))
-        }
+        match val {
+            "" => return None,
+            "." | "0x." | "0X." => (),
+            val if (val.starts_with("0x") || val.starts_with("0X")) && HEX_REGEX.is_match(val) => {
+                return Some(Ok(self.create_lexeme(LexemeKind::Number(val))))
+            }
+            val if DECIMAL_REGEX.is_match(val) => {
+                return Some(Ok(self.create_lexeme(LexemeKind::Number(val))))
+            }
+            _ => (),
+        };
+
+        Some(Err(LexingError::InvalidNumberFormat {
+            content: val,
+            line: self.line,
+            pos: self.get_pos(),
+        }))
     }
 
     /// Staring from current char
@@ -290,13 +323,13 @@ impl<'a> Lexer<'a> {
                             pos: self.get_pos(),
                         }))
                     }
-                    Some('\r') => match self.chars.next() {
+                    Some('\r') => match self.chars.peek() {
                         Some('\n') => {
+                            self.chars.next().unwrap();
                             size += 1 + 1 + 1; // \ and \r and \n
                             self.line += 1;
                         }
-                        Some(_) => todo!("look how lua handles this"),
-                        None => size += 1,
+                        _ => size += 1,
                     }
                     Some(c) => size += 1 + c.len_utf8(),
                     None => size += 1,
@@ -529,8 +562,8 @@ impl LexemeKind<'_> {
 impl Display for LexemeKind<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LexemeKind::Name(s) => write!(f, "Name"),
-            LexemeKind::Number(s) => write!(f, "Number"),
+            LexemeKind::Name(_) => write!(f, "Name"),
+            LexemeKind::Number(_) => write!(f, "Number"),
             LexemeKind::StringLiteral(_) => write!(f, "String Literal"),
             LexemeKind::Fix(s) => write!(f, "{}", s),
         }
@@ -570,6 +603,41 @@ mod tests {
             .map(|lex| lex.expect("no error").kind)
             .collect::<Vec<_>>();
 
+        assert_eq!(expected.len(), values.len());
+        assert!(sequence_equal(&expected, &values));
+    }
+
+    #[test_case("123", &[LexemeKind::Number("123")]; "integer")]
+    #[test_case("123e1", &[LexemeKind::Number("123e1")]; "integer with exponent")]
+    #[test_case("123e+2", &[LexemeKind::Number("123e+2")]; "integer with explicit positive exponent")]
+    #[test_case("123E-1", &[LexemeKind::Number("123E-1")]; "integer with negative exponent")]
+    #[test_case("0xff", &[LexemeKind::Number("0xff")]; "integer hex")]
+    #[test_case("0XBEBADA", &[LexemeKind::Number("0XBEBADA")]; "intger hex capitalized")]
+    #[test_case("0xffP4", &[LexemeKind::Number("0xffP4")]; "intger hex exponent")]
+    #[test_case("0xffP+4", &[LexemeKind::Number("0xffP+4")]; "intger hex explicit positive exponent")]
+    #[test_case("0xffp-4", &[LexemeKind::Number("0xffp-4")]; "intger hex negative exponent")]
+    #[test_case("3.14159", &[LexemeKind::Number("3.14159")]; "floating point")]
+    #[test_case("1.", &[LexemeKind::Number("1.")]; "floating point dot last")]
+    #[test_case(".1", &[LexemeKind::Number(".1")]; "floating point dot first")]
+    #[test_case("0xf.", &[LexemeKind::Number("0xf.")]; "floating point dot last hex")]
+    #[test_case("0x.f", &[LexemeKind::Number("0x.f")]; "floating point dot first hex")]
+    #[test_case("3.1e1", &[LexemeKind::Number("3.1e1")]; "floating point with exponent")]
+    #[test_case("3.1e+2", &[LexemeKind::Number("3.1e+2")]; "floating point with explicit positive exponent")]
+    #[test_case("3.1E-1", &[LexemeKind::Number("3.1E-1")]; "floating point with negative exponent")]
+    #[test_case("0xb.c", &[LexemeKind::Number("0xb.c")]; "floating point hex")]
+    #[test_case("0XA.F", &[LexemeKind::Number("0XA.F")]; "floating point hex capitalized")]
+    #[test_case("0x1.fP10", &[LexemeKind::Number("0x1.fP10")]; "floating point hex with exponent")]
+    #[test_case("0x1.fP+10", &[LexemeKind::Number("0x1.fP+10")]; "floating point hex with explicit positive exponent")]
+    #[test_case("0x1.fp-10", &[LexemeKind::Number("0x1.fp-10")]; "floating point hex with nexative exponent")]
+    fn lex_single_number(input: &'static str, expected: &[LexemeKind]) {
+        let lexer = Lexer::from(input);
+        let values = lexer
+            .into_iter()
+            .map(|lex| lex.expect("no error").kind)
+            .collect::<Vec<_>>();
+
+        println!("{:?}", expected);
+        println!("{:?}", values);
         assert_eq!(expected.len(), values.len());
         assert!(sequence_equal(&expected, &values));
     }
@@ -635,15 +703,15 @@ mod tests {
 
     #[test_case("...", &[LexemeKind::Fix("...")]; "standalone")]
     #[test_case("  ...  ", &[LexemeKind::Fix("...")]; "standalone with space")]
-    #[test_case("...2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start no space")]
-    #[test_case("  ...2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start with preceeding space")]
-    #[test_case("  ... 2", &[LexemeKind::Fix("..."), LexemeKind::Number("2")]; "start with space around")]
-    #[test_case("1...", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end no space")]
-    #[test_case("1...  ", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end with preceeding space")]
-    #[test_case("1 ...  ", &[LexemeKind::Number("1"), LexemeKind::Fix("...")]; "end with space around")]
-    #[test_case("1...2", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with no space")]
-    #[test_case("1 ... 2", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with space between")]
-    #[test_case("  1   ...  2  ", &[LexemeKind::Number("1"), LexemeKind::Fix("..."), LexemeKind::Number("2")]; "in between with space around")]
+    #[test_case("...b", &[LexemeKind::Fix("..."), LexemeKind::Name("b")]; "start no space")]
+    #[test_case("  ...b", &[LexemeKind::Fix("..."), LexemeKind::Name("b")]; "start with preceeding space")]
+    #[test_case("  ... b", &[LexemeKind::Fix("..."), LexemeKind::Name("b")]; "start with space around")]
+    #[test_case("a...", &[LexemeKind::Name("a"), LexemeKind::Fix("...")]; "end no space")]
+    #[test_case("a...  ", &[LexemeKind::Name("a"), LexemeKind::Fix("...")]; "end with preceeding space")]
+    #[test_case("a ...  ", &[LexemeKind::Name("a"), LexemeKind::Fix("...")]; "end with space around")]
+    #[test_case("a...b", &[LexemeKind::Name("a"), LexemeKind::Fix("..."), LexemeKind::Name("b")]; "in between with no space")]
+    #[test_case("a ... b", &[LexemeKind::Name("a"), LexemeKind::Fix("..."), LexemeKind::Name("b")]; "in between with space between")]
+    #[test_case("  a   ...  b  ", &[LexemeKind::Name("a"), LexemeKind::Fix("..."), LexemeKind::Name("b")]; "in between with space around")]
     fn lex_token_3_chars(input: &'static str, expected: &[LexemeKind]) {
         let lexer = Lexer::from(input);
         let values = lexer

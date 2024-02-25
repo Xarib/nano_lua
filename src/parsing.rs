@@ -2,6 +2,16 @@ use std::iter::Peekable;
 
 use crate::lexing::{Lexeme, LexemeKind, LexingError};
 
+pub struct NopVisitor;
+
+impl NopVisitor {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+impl ParserVisitor for NopVisitor {}
+
 #[derive(thiserror::Error, Debug)]
 pub enum Error<'a> {
     #[error("{0}")]
@@ -929,18 +939,8 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>>(
 mod tests {
     use crate::lexing::Lexer;
 
-    use super::{parse_top_block, ParserVisitor};
+    use super::{parse_top_block, NopVisitor};
     use test_case::test_case;
-
-    struct NopVisitor;
-
-    impl NopVisitor {
-        fn new() -> Self {
-            Self {}
-        }
-    }
-
-    impl ParserVisitor for NopVisitor {}
 
     // PARSING TESTING ONLY
     // NO AST
@@ -1112,6 +1112,7 @@ mod tests {
     #[test_case("local x <const> = 1")]
     #[test_case("local x, y, z = 1, true, 'asdf'")]
     #[test_case("local x <close>, y <close>, z <const> = 1, true, 'asdf'")]
+    #[test_case("local x = 2.35")]
     fn parse_stat_local_var_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
@@ -1235,6 +1236,12 @@ mod tests {
     #[test_case("a = {a, b, c = 1, 'a', 3 / 3,}"; "mixed")]
     #[test_case("a = {b = { c = {}}, {{{}}}}"; "nested")]
     fn parse_table_no_error(input: &'static str) {
+        let mut lexer = Lexer::from(input).peekable();
+
+        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+    }
+
+    fn aaaaaaaaaaaaaaaaaa(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
         parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
