@@ -1,7 +1,7 @@
 use lazy_static::lazy_static;
 use phf::phf_set;
 use regex::Regex;
-use std::{fmt::Display, iter::Peekable, str::Chars};
+use std::{fmt::Display, iter::Peekable, str::Chars, usize};
 use thiserror::Error;
 
 static TOKEN_CHAR: phf::Set<char> = phf_set! {
@@ -27,15 +27,16 @@ static RESERVED_KEYWORDS: phf::Set<&'static str> = phf_set! {
 };
 
 lazy_static! {
-    static ref NUMBER_REGEX: Regex = Regex::new(r"^\d(?:[0-9]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)|(?:[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]+)?(?:[pP][-+]?[0-9]+)?)$").unwrap();
     // Allowes "."
     static ref DECIMAL_REGEX: Regex = Regex::new(r"^(?:[0-9]*(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?)$").unwrap();
     // Allowes "0x."
     static ref HEX_REGEX: Regex = Regex::new(r"^0[xX][0-9a-fA-F]*(?:\.[0-9a-fA-F]*)?(?:[pP][-+]?[0-9]+)?$").unwrap();
+    // LuJIT number
+    static ref LUA_JIT_NUMBER_REGEX: Regex = Regex::new(r"^*[lL]{2}$").unwrap();
     static ref NAME_REGEX: Regex = Regex::new(r"^[a-zA-Z_][a-zA-Z_0-9]*$").unwrap();
 }
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, Clone)]
 pub enum LexingError<'a> {
     #[error("'{content}' is not a valid name. At line: {line}, pos: {pos}")]
     InvalidNameFormat {
@@ -55,9 +56,15 @@ pub enum LexingError<'a> {
         line: usize,
         pos: usize,
     },
+    #[error("{message}. At line: {line}, pos: {pos}")]
+    NotSupported {
+        message: &'static str,
+        line: usize,
+        pos: usize,
+    },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Lexer<'a> {
     input: &'a str,
     chars: Peekable<Chars<'a>>,
@@ -131,7 +138,7 @@ impl<'a> Iterator for Lexer<'a> {
             '.' => match self.chars.peek() {
                 Some(c) if c.is_digit(10) => self.process_number_like(1),
                 Some(_) | None => self.process_token(1),
-            }
+            },
             current_char if current_char.is_digit(10) => self.process_number_like(1),
             current_char if TOKEN_CHAR.contains(&current_char) => self.process_token(1),
             _ => self.process_word_like(current_char.len_utf8()),
@@ -167,13 +174,13 @@ impl<'a> Lexer<'a> {
     ) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
         let val = loop {
             match self.chars.peek() {
+                Some('"') | Some('\'') => {
+                    break self.get_val(size);
+                }
                 Some(next_char) if next_char.is_whitespace() => {
                     break self.get_val(size);
                 }
                 Some(next_char) if TOKEN_CHAR.contains(next_char) => {
-                    break self.get_val(size);
-                }
-                Some('"') | Some('\'') => {
                     break self.get_val(size);
                 }
                 Some(_) => {
@@ -212,9 +219,6 @@ impl<'a> Lexer<'a> {
                 Some('"') | Some('\'') => {
                     break self.get_val(size);
                 }
-                Some(next_char) if next_char.is_whitespace() => {
-                    break self.get_val(size);
-                }
                 Some('.') => {
                     let c = self.chars.next().expect("peeked");
                     size += c.len_utf8();
@@ -229,6 +233,9 @@ impl<'a> Lexer<'a> {
                     // false is set at end of loop
                     let c = self.chars.next().expect("peeked");
                     size += c.len_utf8();
+                }
+                Some(next_char) if next_char.is_whitespace() => {
+                    break self.get_val(size);
                 }
                 Some(next_char) if TOKEN_CHAR.contains(next_char) => {
                     break self.get_val(size);
@@ -253,6 +260,13 @@ impl<'a> Lexer<'a> {
             val if DECIMAL_REGEX.is_match(val) => {
                 return Some(Ok(self.create_lexeme(LexemeKind::Number(val))))
             }
+            val if LUA_JIT_NUMBER_REGEX.is_match(val) => {
+                return Some(Err(LexingError::NotSupported {
+                    message: "LuaJIT is not supported",
+                    line: self.line,
+                    pos: self.get_pos(),
+                }))
+            }
             _ => (),
         };
 
@@ -267,10 +281,10 @@ impl<'a> Lexer<'a> {
     fn process_token(&mut self, mut size: usize) -> Option<Result<Lexeme<'a>, LexingError<'a>>> {
         let val = loop {
             match self.chars.peek() {
-                Some(next_char) if !TOKEN_CHAR.contains(next_char) => {
+                Some('"') | Some('\'') => {
                     break self.get_val(size);
                 }
-                Some('"') | Some('\'') => {
+                Some(next_char) if !TOKEN_CHAR.contains(next_char) => {
                     break self.get_val(size);
                 }
                 // No use of get_val because of borrow error.
@@ -317,7 +331,7 @@ impl<'a> Lexer<'a> {
                         self.line += 1;
                     }
                     Some('z') => {
-                        return Some(Err(LexingError::TemporaryInvalidSyntax {
+                        return Some(Err(LexingError::NotSupported {
                             message: "'\\z' is not yet supported",
                             line: self.line,
                             pos: self.get_pos(),
@@ -330,7 +344,7 @@ impl<'a> Lexer<'a> {
                             self.line += 1;
                         }
                         _ => size += 1,
-                    }
+                    },
                     Some(c) => size += 1 + c.len_utf8(),
                     None => size += 1,
                 },
@@ -381,16 +395,20 @@ impl<'a> Lexer<'a> {
         let closing_delim = format!("]{}]", "=".repeat(level));
         let mut from = self.lex_start + closing_delim.len();
 
-        if let Some("]]") = self.input.get(from..from + closing_delim.len()) {
-            for _ in 0..level + 2 {
-                _ = self.chars.next().expect("error handling");
-            }
-            return Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(
-                self.get_val(size + closing_delim.len()),
-            ))));
-        }
-
         loop {
+            match self.input.get(from..from + closing_delim.len()) {
+                Some(seq) if seq == closing_delim => {
+                    for _ in 0..level + 2 {
+                        _ = self.chars.next().expect("delim is tested above");
+                    }
+                    return Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(
+                        self.get_val(size + closing_delim.len()),
+                    ))));
+                }
+                // char boundary issue or end of input. End of input is caught below.
+                None => (),
+                _ => (),
+            };
             match self.chars.next() {
                 Some('\n') => {
                     self.line += 1;
@@ -408,24 +426,6 @@ impl<'a> Lexer<'a> {
                         pos: self.get_pos(),
                     }))
                 }
-            };
-            match self.input.get(from..from + closing_delim.len()) {
-                Some(seq) if seq == closing_delim => {
-                    for _ in 0..level + 2 {
-                        _ = self.chars.next().expect("error handling");
-                    }
-                    return Some(Ok(self.create_lexeme(LexemeKind::StringLiteral(
-                        self.get_val(size + closing_delim.len()),
-                    ))));
-                }
-                None => {
-                    return Some(Err(LexingError::TemporaryInvalidSyntax {
-                        message: "Unexpected end of multiline string",
-                        line: self.line,
-                        pos: self.get_pos(),
-                    }))
-                }
-                _ => (),
             };
         }
     }
@@ -570,7 +570,7 @@ impl Display for LexemeKind<'_> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Lexeme<'a> {
     pub kind: LexemeKind<'a>,
     pub line: usize,
@@ -837,11 +837,12 @@ mod tests {
 
     #[test_matrix(
         [0, 2],
-        ["content", "ä", "ℝ", "😂", "  should\\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend"]
+        ["content", "ä", "ℝ", "😂", "  should\\npreserve\\n\tspacing  ", "if true then\\n    print(1)\\nelse\\n    print(0)\\nend", "'분야 명'"]
     )]
     fn lex_multiline_string_preserve_content(level: usize, content: &'static str) {
         let level_str = "=".repeat(level);
         let input = format!("[{level_str}[{content}]{level_str}]");
+        println!("{}", input);
         let expected = [LexemeKind::StringLiteral(&input)];
 
         let lexer = Lexer::from(&input);
