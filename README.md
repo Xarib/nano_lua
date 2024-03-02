@@ -197,11 +197,29 @@ StringLiteral(&'a str) needs to be split into:
 - StringContent(),
 
 TODO 
-- [ ]: Lexeme content validation.
+- [x]: Lexeme content validation.
 - [ ]: Split StringLiteral.
-- [ ]: Remove panics.
+- [x]: Remove panics.
 
 **Parsing**
 
 TODO 
-- [ ]: Return result
+- [x]: Return result
+
+### Implement Runtime
+- [x]: Find motivation
+
+Notes about the ParserVisitor
+- There should be little logical coupling between the parser functions and the ParserVisitor.
+- next() is usually called in the "next\_with" functions. There are some exceptions.
+- Workings of a Runtime
+    - Execute expressions
+    - Maybe assign to expression / variable
+    - Control flow
+    - Keep in mind tables
+    - Block can have returns. Top level cannot have returns for this implementation.
+    - Exp: Operation to execute.
+    - Statement: Unit to execute.
+- Lua has sugar like 
+    - "stat ::= function funcname funcbody" -> assign function to funcname
+    - colon syntax above [3.4.12](https://www.lua.org/manual/5.4/manual.html#3.4.12)

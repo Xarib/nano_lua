@@ -13,10 +13,10 @@ use phf::phf_set;
 use walkdir::WalkDir;
 
 static KNOWN_INVALID: phf::Set<&'static str> = phf_set! {
-    "/home/loti/lua_files/luacheck/bin/luacheck.lua", // Unix system not supported #!/usr/bin/env lua
-    "/home/loti/lua_files/luarocks/spec/util/mock-server.lua", // Unix system not supported #!/usr/bin/env lua
-    "/home/loti/lua_files/luacheck/spec/samples/python_code.lua", // Python code??
-    // "", //
+    // Python code??
+    "/home/loti/lua_files/luacheck/spec/samples/python_code.lua",
+    // File was created to throw syntatx error
+    "/home/loti/lua_files/kong/spec/fixtures/invalid-module.lua",
 };
 
 fn main() {
@@ -31,7 +31,6 @@ fn main() {
     let mut total_bytes: usize = 0;
     let mut total_lexemes: usize = 0;
     let mut total_duration = Duration::from_nanos(0);
-    let mut duration_eval = Duration::from_nanos(0);
 
     let visitor = NopVisitor::new();
     let now_whole = Instant::now();
@@ -42,8 +41,15 @@ fn main() {
             Err(_) => continue,
         };
 
+        if contents.starts_with("#!") {
+            continue;
+        }
+
         let lexer = Lexer::from(&contents);
         let mut lexeme_count: usize = 0;
+        let line_count = contents.lines().count();
+        let byte_count = contents.as_bytes().len();
+
         let now_eval = Instant::now();
         if false {
             for lexeme in lexer {
@@ -56,16 +62,16 @@ fn main() {
                 }
             }
             total_duration += now_eval.elapsed();
-            total_lines += contents.lines().count();
-            total_bytes += contents.as_bytes().len();
+            total_lines += line_count;
+            total_bytes += byte_count;
             total_lexemes += lexeme_count;
         } else {
             let result = parse_top_block(&mut lexer.peekable(), &visitor);
             match result {
                 Ok(_) => {
                     total_duration += now_eval.elapsed();
-                    total_lines += contents.lines().count();
-                    total_bytes += contents.as_bytes().len();
+                    total_lines += line_count;
+                    total_bytes += byte_count;
                     total_lexemes += lexeme_count;
                 }
                 Err(e) => match e {
