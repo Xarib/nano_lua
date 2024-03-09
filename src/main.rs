@@ -32,7 +32,7 @@ fn main() {
     let mut total_lexemes: usize = 0;
     let mut total_duration = Duration::from_nanos(0);
 
-    let visitor = NopVisitor::new();
+    let mut visitor = NopVisitor::new();
     let now_whole = Instant::now();
 
     for entry in walker {
@@ -66,7 +66,7 @@ fn main() {
             total_bytes += byte_count;
             total_lexemes += lexeme_count;
         } else {
-            let result = parse_top_block(&mut lexer.peekable(), &visitor);
+            let result = parse_top_block(&mut lexer.peekable(), &mut visitor);
             match result {
                 Ok(_) => {
                     total_duration += now_eval.elapsed();

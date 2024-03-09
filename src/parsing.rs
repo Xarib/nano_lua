@@ -10,7 +10,7 @@ impl NopVisitor {
     }
 }
 
-impl ParserVisitor for NopVisitor {}
+impl ParserVisitor<'_> for NopVisitor {}
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error<'a> {
@@ -61,12 +61,51 @@ fn err_msg_expected<const N: usize>(expected: [LexemeKind; N]) -> String {
 }
 
 /// Essentially a collection of callback functions
-/// Default implementation must be always NOP
-pub trait ParserVisitor {
-    fn on_block() {}
-    fn on_if() {}
-    fn on_else_if() {}
-    fn on_else() {}
+/// Default implementation must be always NOP or drop arguments
+pub trait ParserVisitor<'a> {
+    fn on_lexeme(&mut self, lexeme: Lexeme<'a>) { drop(lexeme) }
+
+    fn on_block_enter(&mut self) {}
+    fn on_block_leave(&mut self) {}
+
+    fn on_stat_assignment_enter(&mut self) {}
+    fn on_stat_assignment_leave(&mut self) {}
+
+    fn on_stat_functioncall_enter(&mut self) {}
+    fn on_stat_functioncall_leave(&mut self) {}
+
+    fn on_stat_goto_enter(&mut self) {}
+    fn on_stat_goto_leave(&mut self) {}
+
+    fn on_stat_do_enter(&mut self) {}
+    fn on_stat_do_leave(&mut self) {}
+
+    fn on_stat_while_enter(&mut self) {}
+    fn on_stat_while_leave(&mut self) {}
+
+    fn on_stat_repeat_enter(&mut self) {}
+    fn on_stat_repeat_leave(&mut self) {}
+
+    fn on_stat_if_enter(&mut self) {}
+    fn on_stat_if_leave(&mut self) {}
+
+    fn on_stat_for_numeric_enter(&mut self) {}
+    fn on_stat_for_numeric_leave(&mut self) {}
+
+    fn on_stat_for_generic_enter(&mut self) {}
+    fn on_stat_for_generic_leave(&mut self) {}
+
+    fn on_stat_function_enter(&mut self) {}
+    fn on_stat_function_leave(&mut self) {}
+
+    fn on_stat_local_function_enter(&mut self) {}
+    fn on_stat_local_function_leave(&mut self) {}
+
+    fn on_stat_local_assignment_enter(&mut self) {}
+    fn on_stat_local_assignment_leave(&mut self) {}
+
+    fn on_exp_enter(&mut self) {}
+    fn on_exp_leave(&mut self) {}
 }
 
 // README
@@ -82,12 +121,15 @@ pub trait ParserVisitor {
 // Stat only consumes: if, then, {elseif, then}, [else], end,
 // exp and block are other functions
 
-fn next_with_no_check<'a, I>(lexer: &mut Peekable<I>) -> Result<(), Error<'a>>
+fn next_with_no_check<'a, I>(lexer: &mut Peekable<I>, visitor: &mut impl ParserVisitor<'a>) -> Result<(), Error<'a>>
 where
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>,
 {
     match lexer.next() {
-        Some(Ok(_)) => Ok(()),
+        Some(Ok(next)) => {
+            visitor.on_lexeme(next);
+            Ok(())
+        },
         Some(Err(e)) => Err(Error::from(e)),
         None => unreachable!(),
     }
@@ -96,12 +138,16 @@ where
 fn next_with_exact_check<'a, I>(
     lexer: &mut Peekable<I>,
     expected: LexemeKind<'a>,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>>
 where
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>,
 {
     match lexer.next() {
-        Some(Ok(next)) if next.kind == expected => Ok(()),
+        Some(Ok(next)) if next.kind == expected => {
+            visitor.on_lexeme(next);
+            Ok(())
+        },
         Some(Ok(next)) => Err(Error::from(ParsingError::UnexpectedLexeme {
             message: format!(
                 "Invalid input. Expected {}. {}",
@@ -118,12 +164,16 @@ where
 fn next_with_discriminant_check<'a, I>(
     lexer: &mut Peekable<I>,
     expected: LexemeKind<'a>,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>>
 where
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>,
 {
     match lexer.next() {
-        Some(Ok(next)) if discriminant_eqal(&next.kind, &expected) => Ok(()),
+        Some(Ok(next)) if discriminant_eqal(&next.kind, &expected) => {
+            visitor.on_lexeme(next);
+            Ok(())
+        },
         Some(Ok(next)) => Err(Error::from(ParsingError::UnexpectedLexeme {
             message: format!(
                 "Invalid input. Expected {}. {}",
@@ -143,35 +193,41 @@ fn discriminant_eqal(a: &LexemeKind, b: &LexemeKind) -> bool {
 
 pub fn parse_top_block<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
+    visitor.on_block_enter();
     loop {
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix("return") => {
-                return parse_retstat(lexer, visitor, |_| false);
+                break parse_retstat(lexer, visitor, |_| false)?;
             }
             Some(Ok(peek)) => {
                 let kind = peek.kind;
                 parse_block_child(lexer, visitor, kind)?
             }
-            None => return Ok(()),
+            None => break (),
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
+
+    visitor.on_block_leave();
+
+    Ok(())
 }
 
 fn parse_block_in_stat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
     terminator: fn(LexemeKind) -> bool,
 ) -> Result<(), Error<'a>> {
+    visitor.on_block_enter();
     loop {
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix("return") => {
-                return parse_retstat(lexer, visitor, terminator);
+                break parse_retstat(lexer, visitor, terminator)?;
             }
             Some(Ok(peek)) if terminator(peek.kind) => {
-                return Ok(());
+                break ()
             }
             Some(Ok(peek)) => {
                 let kind = peek.kind;
@@ -181,11 +237,15 @@ fn parse_block_in_stat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>
             Some(Err(_)) => return Err(Error::from(lexer)),
         }
     }
+
+    visitor.on_block_leave();
+
+    Ok(())
 }
 
 fn parse_block_child<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
     next_kind: LexemeKind<'a>,
 ) -> Result<(), Error<'a>> {
     match next_kind {
@@ -208,9 +268,9 @@ fn parse_block_child<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>>
 
 fn parse_stat_semicolon<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer) // Safe, consume ";"
+    next_with_no_check(lexer, visitor) // Safe, consume ";"
 }
 
 fn parse_stat_assignment_or_functioncall<
@@ -218,7 +278,7 @@ fn parse_stat_assignment_or_functioncall<
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone,
 >(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
     let arg_last = parse_exp_single(lexer, visitor)?;
 
@@ -267,9 +327,9 @@ fn parse_stat_assignment_varlist<
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone,
 >(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume ","
+    next_with_no_check(lexer, visitor)?; // Safe, consume ","
     loop {
         let arg_last = parse_exp_single(lexer, visitor)?;
 
@@ -282,7 +342,7 @@ fn parse_stat_assignment_varlist<
 
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-                next_with_no_check(lexer)?; // Safe, consume ","
+                next_with_no_check(lexer, visitor)?; // Safe, consume ","
                 continue;
             }
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix("=") => {
@@ -309,79 +369,79 @@ fn parse_stat_assignment_eq_explist<
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone,
 >(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "="
+    next_with_no_check(lexer, visitor)?; // Safe, consume "="
     parse_explist(lexer, visitor)
 }
 
 fn parse_stat_break<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer) // Safe, consume "break"
+    next_with_no_check(lexer, visitor) // Safe, consume "break"
 }
 
 fn parse_stat_label<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "::"
-    next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
-    next_with_exact_check(lexer, LexemeKind::Fix("::"))
+    next_with_no_check(lexer, visitor)?; // Safe, consume "::"
+    next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
+    next_with_exact_check(lexer, LexemeKind::Fix("::"), visitor)
 }
 
 fn parse_stat_goto<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "goto"
-    next_with_discriminant_check(lexer, LexemeKind::Name(""))
+    next_with_no_check(lexer, visitor)?; // Safe, consume "goto"
+    next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)
 }
 
 fn parse_stat_do<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "do"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "do"
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("end")
     })?;
-    next_with_no_check(lexer) // Safe, consume "end"
+    next_with_no_check(lexer, visitor) // Safe, consume "end"
 }
 
 fn parse_stat_while<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "while"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "while"
     parse_exp(lexer, visitor)?;
-    next_with_exact_check(lexer, LexemeKind::Fix("do"))?;
+    next_with_exact_check(lexer, LexemeKind::Fix("do"), visitor)?;
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("end")
     })?;
-    next_with_no_check(lexer) // Safe, consume "end"
+    next_with_no_check(lexer, visitor) // Safe, consume "end"
 }
 
 fn parse_stat_repeat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "repeat"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "repeat"
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("until")
     })?;
-    next_with_no_check(lexer)?; // Safe, consume "until"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "until"
     parse_exp(lexer, visitor)
 }
 
 fn parse_stat_if<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "if"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "if"
     parse_exp(lexer, visitor)?;
-    next_with_exact_check(lexer, LexemeKind::Fix("then"))?;
+    next_with_exact_check(lexer, LexemeKind::Fix("then"), visitor)?;
 
     loop {
         parse_block_in_stat(lexer, visitor, |kind| match kind {
@@ -392,11 +452,11 @@ fn parse_stat_if<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + C
         match lexer.next().unwrap()?.kind {
             LexemeKind::Fix("elseif") => {
                 parse_exp(lexer, visitor)?;
-                next_with_exact_check(lexer, LexemeKind::Fix("then"))?;
+                next_with_exact_check(lexer, LexemeKind::Fix("then"), visitor)?;
             }
             LexemeKind::Fix("else") => {
                 parse_block_in_stat(lexer, visitor, |kind| kind == LexemeKind::Fix("end"))?;
-                return next_with_exact_check(lexer, LexemeKind::Fix("end"));
+                return next_with_exact_check(lexer, LexemeKind::Fix("end"), visitor);
             }
             LexemeKind::Fix("end") => return Ok(()),
             _ => unreachable!(),
@@ -406,9 +466,9 @@ fn parse_stat_if<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + C
 
 fn parse_stat_for<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "for"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "for"
     let count = parse_name_list(lexer, visitor)?;
 
     match lexer.next() {
@@ -430,15 +490,15 @@ fn parse_stat_for<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + 
 
 fn parse_stat_for_numeric<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
     parse_exp(lexer, visitor)?;
-    next_with_exact_check(lexer, LexemeKind::Fix(","))?;
+    next_with_exact_check(lexer, LexemeKind::Fix(","), visitor)?;
     parse_exp(lexer, visitor)?;
 
     match lexer.peek() {
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-            next_with_exact_check(lexer, LexemeKind::Fix(","))?;
+            next_with_exact_check(lexer, LexemeKind::Fix(","), visitor)?;
             parse_exp(lexer, visitor)
         }
         Some(Ok(_)) => Ok(()),
@@ -449,36 +509,36 @@ fn parse_stat_for_numeric<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<
 
 fn parse_stat_for_generic<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
     parse_explist(lexer, visitor)?;
-    next_with_exact_check(lexer, LexemeKind::Fix("do"))?;
+    next_with_exact_check(lexer, LexemeKind::Fix("do"), visitor)?;
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("end")
     })?;
-    next_with_no_check(lexer) // Safe, consume "end"
+    next_with_no_check(lexer, visitor) // Safe, consume "end"
 }
 
 fn parse_stat_function<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "function"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "function"
 
     // funcname
     loop {
-        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
 
         match lexer.peek() {
             Some(Ok(peek)) => {
                 match peek.kind {
                     LexemeKind::Fix(".") => {
-                        next_with_no_check(lexer)?; // Safe, consume ","
+                        next_with_no_check(lexer, visitor)?; // Safe, consume ","
                         continue;
                     }
                     LexemeKind::Fix(":") => {
-                        next_with_no_check(lexer)?; // Safe, consume ","
-                        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+                        next_with_no_check(lexer, visitor)?; // Safe, consume ","
+                        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
                         break;
                     }
                     _ => break,
@@ -494,9 +554,9 @@ fn parse_stat_function<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>
 
 fn parse_stat_local<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "local"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "local"
 
     match lexer.peek() {
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("function") => {
@@ -512,26 +572,26 @@ fn parse_stat_local_function<
     I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone,
 >(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "function"
-    next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+    next_with_no_check(lexer, visitor)?; // Safe, consume "function"
+    next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
     parse_funcbody(lexer, visitor)
 }
 
 fn parse_stat_local_var<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
     // attnamelist
     loop {
-        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
 
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix("<") => {
-                next_with_no_check(lexer)?; // Safe, consume "<"
-                next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
-                next_with_exact_check(lexer, LexemeKind::Fix(">"))?
+                next_with_no_check(lexer, visitor)?; // Safe, consume "<"
+                next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
+                next_with_exact_check(lexer, LexemeKind::Fix(">"), visitor)?
             }
             Some(Ok(_)) | None => (),
             Some(Err(_)) => return Err(Error::from(lexer)),
@@ -539,7 +599,7 @@ fn parse_stat_local_var<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a
 
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-                next_with_no_check(lexer)?; // Safe, consume ","
+                next_with_no_check(lexer, visitor)?; // Safe, consume ","
                 continue;
             }
             Some(Ok(_)) | None => break,
@@ -549,7 +609,7 @@ fn parse_stat_local_var<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a
 
     match lexer.peek() {
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("=") => {
-            next_with_no_check(lexer)?; // Safe, consume "="
+            next_with_no_check(lexer, visitor)?; // Safe, consume "="
             parse_explist(lexer, visitor)
         }
         Some(Ok(_)) | None => Ok(()),
@@ -559,21 +619,21 @@ fn parse_stat_local_var<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a
 
 fn parse_retstat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
     terminator: fn(LexemeKind) -> bool,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "return"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "return"
     match lexer.peek() {
         Some(Ok(peek)) if terminator(peek.kind) => Ok(()),
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix(";") => {
-            next_with_no_check(lexer) // Safe, consume ";"
+            next_with_no_check(lexer, visitor) // Safe, consume ";"
         }
         Some(Ok(_)) => {
             parse_explist(lexer, visitor)?;
 
             match lexer.peek() {
                 Some(Ok(peek)) if peek.kind == LexemeKind::Fix(";") => {
-                    next_with_no_check(lexer) // Safe, consume ";"
+                    next_with_no_check(lexer, visitor) // Safe, consume ";"
                 }
                 Some(Ok(_)) | None => Ok(()),
                 Some(Err(_)) => return Err(Error::from(lexer)),
@@ -586,16 +646,16 @@ fn parse_retstat<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + C
 
 fn parse_name_list<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<usize, Error<'a>> {
     let mut count: usize = 0;
     loop {
-        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
         count += 1;
 
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-                next_with_no_check(lexer)?; // Safe, consume ","
+                next_with_no_check(lexer, visitor)?; // Safe, consume ","
                 continue;
             }
             Some(Ok(_)) => break Ok(count),
@@ -619,17 +679,17 @@ fn parse_name_list<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> +
 
 fn parse_exp_single<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<bool, Error<'a>> {
     // Prefix ::= "Name" or "(exp)"
     match lexer.peek() {
         Some(Ok(peek)) if discriminant_eqal(&peek.kind, &LexemeKind::Name("")) => {
-            next_with_no_check(lexer)?; // Safe, consume "Name"
+            next_with_no_check(lexer, visitor)?; // Safe, consume "Name"
         }
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("(") => {
-            next_with_no_check(lexer)?; // Safe, consume "("
+            next_with_no_check(lexer, visitor)?; // Safe, consume "("
             parse_exp(lexer, visitor)?;
-            next_with_exact_check(lexer, LexemeKind::Fix(")"))?;
+            next_with_exact_check(lexer, LexemeKind::Fix(")"), visitor)?;
         }
         Some(Ok(_)) => {
             let next = lexer.next().unwrap().unwrap();
@@ -653,32 +713,32 @@ fn parse_exp_single<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> 
                 match peek.kind {
                     LexemeKind::Fix(".") => {
                         arg_last = false;
-                        next_with_no_check(lexer)?; // Safe, consume "."
-                        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "."
+                        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
                         // if args next loop
                     }
                     LexemeKind::Fix(":") => {
                         arg_last = false;
-                        next_with_no_check(lexer)?; // Safe, consume ":"
-                        next_with_discriminant_check(lexer, LexemeKind::Name(""))?;
+                        next_with_no_check(lexer, visitor)?; // Safe, consume ":"
+                        next_with_discriminant_check(lexer, LexemeKind::Name(""), visitor)?;
                     }
                     LexemeKind::Fix("[") => {
                         arg_last = false;
-                        next_with_no_check(lexer)?; // Safe, consume "["
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "["
                         parse_exp(lexer, visitor)?;
-                        next_with_exact_check(lexer, LexemeKind::Fix("]"))?;
+                        next_with_exact_check(lexer, LexemeKind::Fix("]"), visitor)?;
                     }
                     // treat every following (..) as a fn call
                     // https://www.lua.org/manual/5.4/manual.html#3.3.1
                     LexemeKind::Fix("(") => {
                         arg_last = true;
-                        next_with_no_check(lexer)?; // Safe, consume "("
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "("
                         match lexer.peek() {
                             Some(Ok(peek)) if peek.kind == LexemeKind::Fix(")") => (),
                             Some(Ok(_)) | None => parse_explist(lexer, visitor)?,
                             Some(Err(_)) => return Err(Error::from(lexer)),
                         }
-                        next_with_exact_check(lexer, LexemeKind::Fix(")"))?;
+                        next_with_exact_check(lexer, LexemeKind::Fix(")"), visitor)?;
                     }
                     // WHAT IN THE ACTUAL FUCK!!
                     // - `print"Hello, World!"`
@@ -686,7 +746,7 @@ fn parse_exp_single<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> 
                     // - `getTable"a".a`
                     LexemeKind::StringLiteral(_) => {
                         arg_last = true;
-                        next_with_no_check(lexer)?; // Safe, consume "Name"
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "Name"
                     }
                     // - `print{}`
                     // - `multi_print{}{}`
@@ -708,14 +768,14 @@ fn parse_exp_single<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> 
 
 fn parse_explist<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
     loop {
         parse_exp(lexer, visitor)?;
 
         match lexer.peek() {
             Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-                next_with_no_check(lexer)?; // Safe, consume ","
+                next_with_no_check(lexer, visitor)?; // Safe, consume ","
                 continue;
             }
             Some(Ok(_)) | None => return Ok(()),
@@ -726,8 +786,10 @@ fn parse_explist<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + C
 
 fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
+    visitor.on_exp_enter();
+
     loop {
         let peek = match lexer.peek() {
             Some(Ok(peek)) => peek,
@@ -738,7 +800,7 @@ fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone
         match peek.kind {
             LexemeKind::Fix("{") => parse_table(lexer, visitor)?,
             LexemeKind::Fix("function") => {
-                next_with_no_check(lexer)?; // Safe, consume "function"
+                next_with_no_check(lexer, visitor)?; // Safe, consume "function"
                 parse_funcbody(lexer, visitor)?;
             }
             LexemeKind::Fix("nil")
@@ -747,14 +809,14 @@ fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone
             | LexemeKind::Number(_)
             | LexemeKind::StringLiteral(_)
             | LexemeKind::Fix("...") => {
-                next_with_no_check(lexer)?; // Safe, consume
+                next_with_no_check(lexer, visitor)?; // Safe, consume
             }
             // unop
             LexemeKind::Fix("-")
             | LexemeKind::Fix("not")
             | LexemeKind::Fix("#")
             | LexemeKind::Fix("~") => {
-                next_with_no_check(lexer)?; // Safe, consume unop
+                next_with_no_check(lexer, visitor)?; // Safe, consume unop
                 continue;
             }
             _ => _ = parse_exp_single(lexer, visitor)?,
@@ -762,7 +824,7 @@ fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone
 
         let peek = match lexer.peek() {
             Some(Ok(peek)) => peek,
-            None => return Ok(()),
+            None => break (),
             Some(Err(_)) => return Err(Error::from(lexer)),
         };
 
@@ -789,24 +851,28 @@ fn parse_exp<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone
             | LexemeKind::Fix("~=")
             | LexemeKind::Fix("and")
             | LexemeKind::Fix("or") => {
-                next_with_no_check(lexer)?; // Safe, consume binop
+                next_with_no_check(lexer, visitor)?; // Safe, consume binop
                 continue;
             }
-            _ => return Ok(()),
+            _ => break (),
         }
-    }
+    };
+
+    visitor.on_exp_leave();
+
+    Ok(())
 }
 
 fn parse_funcbody<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_exact_check(lexer, LexemeKind::Fix("("))?;
+    next_with_exact_check(lexer, LexemeKind::Fix("("), visitor)?;
 
     // parlist
     match lexer.peek() {
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("...") => {
-            next_with_no_check(lexer)?; // Safe, consume "..."
+            next_with_no_check(lexer, visitor)?; // Safe, consume "..."
         }
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix(")") => (),
         Some(Ok(_)) => {
@@ -830,7 +896,7 @@ fn parse_funcbody<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + 
 
                 match lexer.peek() {
                     Some(Ok(peek)) if peek.kind == LexemeKind::Fix(",") => {
-                        next_with_no_check(lexer)?; // Safe, consume ","
+                        next_with_no_check(lexer, visitor)?; // Safe, consume ","
                         continue;
                     }
                     Some(Ok(peek)) if peek.kind == LexemeKind::Fix(")") => {
@@ -855,18 +921,18 @@ fn parse_funcbody<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + 
         Some(Err(_)) => return Err(Error::from(lexer)),
     };
 
-    next_with_exact_check(lexer, LexemeKind::Fix(")"))?;
+    next_with_exact_check(lexer, LexemeKind::Fix(")"), visitor)?;
     parse_block_in_stat(lexer, visitor, |peek_kind| {
         peek_kind == LexemeKind::Fix("end")
     })?;
-    next_with_no_check(lexer) // Safe, consume "end"
+    next_with_no_check(lexer, visitor) // Safe, consume "end"
 }
 
 fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clone>(
     lexer: &mut Peekable<I>,
-    visitor: &impl ParserVisitor,
+    visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
-    next_with_no_check(lexer)?; // Safe, consume "{"
+    next_with_no_check(lexer, visitor)?; // Safe, consume "{"
 
     loop {
         let peek = match lexer.peek() {
@@ -879,10 +945,10 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clo
         match peek.kind {
             LexemeKind::Fix("}") => break,
             LexemeKind::Fix("[") => {
-                next_with_no_check(lexer)?; // Safe, consume "["
+                next_with_no_check(lexer, visitor)?; // Safe, consume "["
                 parse_exp(lexer, visitor)?;
-                next_with_exact_check(lexer, LexemeKind::Fix("]"))?;
-                next_with_exact_check(lexer, LexemeKind::Fix("="))?;
+                next_with_exact_check(lexer, LexemeKind::Fix("]"), visitor)?;
+                next_with_exact_check(lexer, LexemeKind::Fix("="), visitor)?;
                 parse_exp(lexer, visitor)?;
             }
             LexemeKind::Name(_) => {
@@ -891,7 +957,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clo
                 // Removing clone would make this function consume "Name" early but it should only be consumed in
                 // parse_exp. This is in conflict with #2.
                 let mut lexer_clone = lexer.clone();
-                next_with_no_check(&mut lexer_clone)?; // Safe, consume "Name"
+                next_with_no_check(&mut lexer_clone, visitor)?; // Safe, consume "Name"
 
                 let peek = match lexer_clone.peek() {
                     Some(Ok(peek)) => peek,
@@ -903,8 +969,8 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clo
                 match peek.kind {
                     // string field
                     LexemeKind::Fix("=") => {
-                        next_with_no_check(lexer)?; // Safe, consume "Name"
-                        next_with_no_check(lexer)?; // Safe, consume "="
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "Name"
+                        next_with_no_check(lexer, visitor)?; // Safe, consume "="
                         parse_exp(lexer, visitor)?;
                     }
                     // exp_prefix,
@@ -924,7 +990,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clo
         match peek.kind {
             LexemeKind::Fix("}") => break,
             LexemeKind::Fix(",") | LexemeKind::Fix(";") => {
-                next_with_no_check(lexer)?; // Safe, consume "fieldsep"
+                next_with_no_check(lexer, visitor)?; // Safe, consume "fieldsep"
                 continue;
             }
             _ => {
@@ -940,7 +1006,7 @@ fn parse_table<'a, I: Iterator<Item = Result<Lexeme<'a>, LexingError<'a>>> + Clo
         }
     }
 
-    next_with_exact_check(lexer, LexemeKind::Fix("}"))
+    next_with_exact_check(lexer, LexemeKind::Fix("}"), visitor)
 }
 
 #[cfg(test)]
@@ -959,7 +1025,7 @@ mod tests {
     #[test]
     fn parse_empty_input() {
         let mut lexer = Lexer::from("").peekable();
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     // ------ STAT ------
@@ -969,7 +1035,7 @@ mod tests {
     fn parse_stat_semicolon_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = 1"; "name")]
@@ -990,7 +1056,7 @@ mod tests {
     fn parse_stat_assignment_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("print()"; "empty arg")]
@@ -1011,21 +1077,21 @@ mod tests {
     fn parse_stat_functioncall_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("::name::")]
     fn parse_stat_label_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("break")]
     fn parse_stat_break_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("goto example")]
@@ -1033,7 +1099,7 @@ mod tests {
     fn parse_stat_goto_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("do end")]
@@ -1041,7 +1107,7 @@ mod tests {
     fn parse_stat_do_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("while true do end")]
@@ -1049,7 +1115,7 @@ mod tests {
     fn parse_stat_while_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("repeat until true")]
@@ -1057,7 +1123,7 @@ mod tests {
     fn parse_stat_repeat_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("if false then end")]
@@ -1067,7 +1133,7 @@ mod tests {
     fn parse_stat_if_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("for name = true, 1 do end")]
@@ -1075,7 +1141,7 @@ mod tests {
     fn parse_stat_for_numeric_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("for var1 in 1 do end")]
@@ -1085,7 +1151,7 @@ mod tests {
     fn parse_stat_for_generic_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("function f() end"; "empty")]
@@ -1097,7 +1163,7 @@ mod tests {
     fn parse_stat_function_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("local function f() end"; "empty")]
@@ -1107,7 +1173,7 @@ mod tests {
     fn parse_stat_local_function_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("local x")]
@@ -1122,7 +1188,7 @@ mod tests {
     fn parse_stat_local_var_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("return"; "void")]
@@ -1134,7 +1200,7 @@ mod tests {
     fn parse_retstat_top_block_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("do return end"; "void")]
@@ -1146,7 +1212,7 @@ mod tests {
     fn parse_retstat_stat_block_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = nil")]
@@ -1164,7 +1230,7 @@ mod tests {
     fn parse_exp_single_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = -b"; "minus 1")]
@@ -1178,7 +1244,7 @@ mod tests {
     fn parse_exp_unop_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a1 = 1 + 2")]
@@ -1205,7 +1271,7 @@ mod tests {
     fn parse_exp_binop_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = (1)")]
@@ -1213,7 +1279,7 @@ mod tests {
     fn parse_exp_nesting_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = 3 * ~-(1 + 2)")]
@@ -1227,7 +1293,7 @@ mod tests {
     fn parse_exp_mixed_no_error(input: &'static str) {
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 
     #[test_case("a = {}"; "empty")]
@@ -1256,6 +1322,6 @@ mod tests {
         );
         let mut lexer = Lexer::from(input).peekable();
 
-        parse_top_block(&mut lexer, &NopVisitor::new()).expect("no error");
+        parse_top_block(&mut lexer, &mut NopVisitor::new()).expect("no error");
     }
 }
