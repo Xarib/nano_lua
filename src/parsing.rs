@@ -68,10 +68,8 @@ pub trait ParserVisitor<'a> {
     fn on_block_enter(&mut self) {}
     fn on_block_leave(&mut self) {}
 
-    fn on_stat_assignment_enter(&mut self) {}
+    fn on_stat_assignment_or_functioncall_enter(&mut self) {}
     fn on_stat_assignment_leave(&mut self) {}
-
-    fn on_stat_functioncall_enter(&mut self) {}
     fn on_stat_functioncall_leave(&mut self) {}
 
     fn on_stat_goto_enter(&mut self) {}
@@ -280,6 +278,7 @@ fn parse_stat_assignment_or_functioncall<
     lexer: &mut Peekable<I>,
     visitor: &mut impl ParserVisitor<'a>,
 ) -> Result<(), Error<'a>> {
+    visitor.on_stat_assignment_or_functioncall_enter();
     let arg_last = parse_exp_single(lexer, visitor)?;
 
     match lexer.peek() {
@@ -293,7 +292,9 @@ fn parse_stat_assignment_or_functioncall<
                     ),
                 }));
             }
-            parse_stat_assignment_varlist(lexer, visitor)
+            parse_stat_assignment_varlist(lexer, visitor)?;
+            visitor.on_stat_assignment_leave();
+            Ok(())
         }
         Some(Ok(peek)) if peek.kind == LexemeKind::Fix("=") => {
             if arg_last {
@@ -305,7 +306,9 @@ fn parse_stat_assignment_or_functioncall<
                     ),
                 }));
             }
-            parse_stat_assignment_eq_explist(lexer, visitor)
+            parse_stat_assignment_eq_explist(lexer, visitor)?;
+            visitor.on_stat_assignment_leave();
+            Ok(())
         }
         // is fn call
         Some(Ok(_)) | None => {
@@ -315,6 +318,7 @@ fn parse_stat_assignment_or_functioncall<
                     message: format!("Function has missing args. {}", err_msg_location(&next)),
                 }));
             } else {
+                visitor.on_stat_functioncall_leave();
                 Ok(())
             }
         }

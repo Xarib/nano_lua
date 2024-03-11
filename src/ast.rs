@@ -1,43 +1,109 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, rc::Rc, cell::RefCell, fmt::Display};
 
 use crate::{lexing::Lexeme, parsing::ParserVisitor};
 
 #[derive(Debug)]
-pub struct AstBuilder<'a> {
-    block_stack: Vec<AstBlock<'a>>,
-    lexemes: VecDeque<Lexeme<'a>>,
+struct RawAstNode<'a> {
+    kind: NodeKind,
+    children: Vec<NodeChild<'a>>
 }
+
+impl RawAstNode<'_> {
+    fn new(kind: NodeKind) -> Self {
+        Self {
+            kind,
+            children: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum NodeKind {
+    Block,
+    TBD,
+    FunctionCall,
+    Assignment,
+    If,
+    Exp,
+}
+
+#[derive(Debug)]
+enum NodeChild<'a> {
+    Node(Rc<RefCell<RawAstNode<'a>>>),
+    Leaf(Lexeme<'a>),
+}
+
+#[derive(Debug)]
+pub struct AstBuilder<'a> {
+    node_stack: VecDeque<Rc<RefCell<RawAstNode<'a>>>>,
+    root: Rc<RefCell<RawAstNode<'a>>>,
+}
+
 
 impl AstBuilder<'_> {
     pub fn new() -> Self {
         Self {
-            block_stack: Vec::new(),
-            lexemes: VecDeque::new(),
+            node_stack: VecDeque::new(),
+            root: Rc::new(RefCell::new(RawAstNode::new(NodeKind::Block))),
         }
+    }
+
+    fn add_node(&mut self, kind: NodeKind) {
+        let new_node = Rc::new(RefCell::new(RawAstNode::new(kind)));
+
+        let parent = self.node_stack.back_mut().unwrap();
+        parent.borrow_mut().children.push(NodeChild::Node(new_node.clone()));
+
+        self.node_stack.push_back(new_node);
     }
 }
 
 impl<'a> ParserVisitor<'a> for AstBuilder<'a> {
     fn on_lexeme(&mut self, lexeme: Lexeme<'a>) {
-        println!("add {:?}", lexeme);
-        self.lexemes.push_back(lexeme);
+        if let Some(parent) = self.node_stack.back_mut() {
+            let mut d = parent.borrow_mut();
+            d.children.push(NodeChild::Leaf(lexeme));
+        }
     }
 
     fn on_block_enter(&mut self) {
-        println!("on_block_enter");
+        let node = if let Some(parent) = self.node_stack.back_mut() {
+            let new_node = Rc::new(RefCell::new(RawAstNode::new(NodeKind::Block)));
+
+            parent.borrow_mut().children.push(NodeChild::Node(new_node.clone()));
+
+            new_node
+        } else {
+            self.root.clone()
+        };
+
+        self.node_stack.push_back(node);
     }
 
     fn on_block_leave(&mut self) {
-        println!("on_block_leave");
+        _ = self.node_stack.pop_back();
+    }
+
+    fn on_stat_assignment_or_functioncall_enter(&mut self) {
+        self.add_node(NodeKind::TBD);
+    }
+
+    fn on_stat_assignment_leave(&mut self) {
+        let parent = self.node_stack.pop_back().unwrap();
+        parent.borrow_mut().kind = NodeKind::Assignment;
+    }
+
+    fn on_stat_functioncall_leave(&mut self) {
+        let parent = self.node_stack.pop_back().unwrap();
+        parent.borrow_mut().kind = NodeKind::FunctionCall;
     }
 
     fn on_exp_enter(&mut self) {
-        // receiver
-        println!("on_exp_enter");
+        self.add_node(NodeKind::Exp);
     }
 
     fn on_exp_leave(&mut self) {
-        println!("on_exp_leave");
+        _ = self.node_stack.pop_back();
     }
 }
 
@@ -98,11 +164,10 @@ mod tests {
 
     #[test]
     fn temp1() {
-        let mut lexer = Lexer::from("a = 1").peekable();
+        let mut lexer = Lexer::from("print('Hello World!')").peekable();
         let mut builder = AstBuilder::new();
         parse_top_block(&mut lexer, &mut builder).expect("no error");
-
-        println!("{:#?}", builder);
+        println!("{:#?}", builder.root);
         todo!()
     }
 }
